@@ -1,0 +1,218 @@
+% =====================================================================
+%  METEOFLOW — 05 · MODÈLE DE DONNÉES
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\makeatletter\def\input@path{{../Resources/}{../../Resources/}}\makeatother
+\usepackage{document-style}
+\input{meteoflow.tex}
+\newcommand{\TypeDocument}{Modèle de données}
+\newcommand{\TitreEnTete}{Modèle de données \NomProduit}
+
+\begin{document}
+\couverture
+\suivi
+\sommaire
+
+% =====================================================================
+\section{Modèle conceptuel (MCD)}
+% =====================================================================
+Le modèle conceptuel, présenté en figure~\ref{fig:mcd}, repose sur cinq règles de gestion :
+\begin{enumerate}
+  \item une ville peut avoir zéro ou plusieurs mesures ; une mesure concerne exactement une ville ;
+  \item une mesure est identifiée par sa ville, son horodatage UTC et sa source (D-15) : une ville peut avoir, au même instant, une mesure \fichier{archive} et une mesure \fichier{current} ;
+  \item une mesure contient au moins une valeur parmi la température, l'humidité et le vent ;
+  \item les unités sont fixes : °C, \% et km/h (D-05) ;
+  \item un rejet du traitement par lots concerne au plus une ville connue : une donnée invalide peut porter une ville inconnue, ou aucune.
+\end{enumerate}
+
+\figurepaysage{mcd.pdf}{Modèle conceptuel des données}{fig:mcd}
+
+% =====================================================================
+\section{Modèle logique (MLD)}
+% =====================================================================
+Le modèle comporte trois tables (D-14), présentées en figure~\ref{fig:mld} (page~\pageref{fig:mld}) :
+\begin{itemize}
+  \item \textbf{stations} (\underline{station\_id}, name, latitude, longitude)
+  \item \textbf{measurements} (\underline{\#station\_id, observed\_at, source}, temperature\_c, humidity\_pct, wind\_speed\_kmh, ingested\_at)
+  \item \textbf{rejects} (\underline{reject\_id}, station\_id, observed\_at, reason, payload, payload\_hash, rejected\_at)
+\end{itemize}
+
+La table \fichier{rejects} ne reçoit que les rejets du traitement par lots ; les rejets du flux sont publiés dans le topic \fichier{meteo.rejects}. Sa colonne \fichier{station\_id} n'est volontairement pas une clé étrangère, pour pouvoir enregistrer une ville inconnue. L'état de reprise du lot se déduit de \fichier{measurements} : aucune quatrième table n'est nécessaire.
+
+
+% =====================================================================
+\section{Modèle physique (PostgreSQL)}
+% =====================================================================
+\begin{code}
+CREATE TABLE stations (
+    station_id  TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    latitude    DOUBLE PRECISION NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+    longitude   DOUBLE PRECISION NOT NULL CHECK (longitude BETWEEN -180 AND 180)
+);
+
+CREATE TABLE measurements (
+    station_id      TEXT          NOT NULL REFERENCES stations (station_id),
+    observed_at     TIMESTAMPTZ   NOT NULL,
+    source          TEXT          NOT NULL CHECK (source IN ('archive', 'current')),
+    temperature_c   NUMERIC(5, 2) CHECK (temperature_c BETWEEN -90 AND 60),
+    humidity_pct    NUMERIC(5, 2) CHECK (humidity_pct BETWEEN 0 AND 100),
+    wind_speed_kmh  NUMERIC(5, 1) CHECK (wind_speed_kmh BETWEEN 0 AND 400),
+    ingested_at     TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    CONSTRAINT measurements_pk PRIMARY KEY (station_id, observed_at, source),
+    CONSTRAINT measurements_has_value CHECK (
+        COALESCE(temperature_c, humidity_pct, wind_speed_kmh) IS NOT NULL)
+);
+CREATE INDEX measurements_observed_at_idx ON measurements (observed_at);
+
+CREATE TABLE rejects (
+    reject_id     BIGSERIAL   PRIMARY KEY,
+    station_id    TEXT,
+    observed_at   TIMESTAMPTZ,
+    reason        TEXT        NOT NULL,
+    payload       JSONB       NOT NULL,
+    payload_hash  TEXT        NOT NULL,
+    rejected_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT rejects_unique UNIQUE (payload_hash, reason)
+);
+\end{code}
+
+\subsection{Contraintes d'intégrité}
+\begin{itemize}
+  \item \textbf{Clés} : la clé primaire composée de \fichier{measurements} applique D-15 ; la clé étrangère vers \fichier{stations} interdit une mesure d'une ville inconnue.
+  \item \textbf{Domaines} : la source ne prend que les valeurs \fichier{archive} et \fichier{current} ; chaque valeur est bornée physiquement, avec les mêmes bornes que la validation Python.
+  \item \textbf{Complétude} : une mesure contient au moins une valeur.
+  \item \textbf{Rejets idempotents} : l'empreinte SHA-256 de la donnée, unique avec la raison, empêche d'enregistrer deux fois le même rejet.
+\end{itemize}
+
+\figurepaysage{mld.pdf}{Modèle logique des données}{fig:mld}
+
+\subsection{Écriture idempotente d'une mesure}
+\begin{code}
+INSERT INTO measurements AS m (station_id, observed_at, source,
+                               temperature_c, humidity_pct, wind_speed_kmh)
+VALUES (...)
+ON CONFLICT (station_id, observed_at, source) DO UPDATE SET
+    temperature_c  = EXCLUDED.temperature_c,
+    humidity_pct   = EXCLUDED.humidity_pct,
+    wind_speed_kmh = EXCLUDED.wind_speed_kmh,
+    ingested_at    = now()
+WHERE (m.temperature_c, m.humidity_pct, m.wind_speed_kmh)
+      IS DISTINCT FROM
+      (EXCLUDED.temperature_c, EXCLUDED.humidity_pct, EXCLUDED.wind_speed_kmh)
+RETURNING (xmax = 0) AS inserted;
+\end{code}
+Une mesure relue ne modifie rien et le nombre de mesures uniques n'augmente pas ; une valeur corrigée, à clé identique, remplace l'ancienne.
+
+\subsection{Reprise incrémentale et heures manquantes}
+\begin{code}
+-- Dernier horodatage chargé par ville
+SELECT station_id, max(observed_at) AS last_loaded
+FROM measurements WHERE source = 'archive' GROUP BY station_id;
+
+-- Heures attendues sans mesure archive (y compris les heures déjà rejetées)
+SELECT s.station_id, h AS observed_at
+FROM stations s
+CROSS JOIN generate_series(:debut, :fin, interval '1 hour') AS h
+WHERE NOT EXISTS (
+  SELECT 1 FROM measurements m
+  WHERE m.station_id = s.station_id AND m.observed_at = h
+    AND m.source = 'archive');
+\end{code}
+Les heures déjà rejetées restent dans le résultat : elles sont redemandées au lancement suivant et chargées si la donnée est devenue valide.
+
+% =====================================================================
+\section{Dictionnaire des données}
+% =====================================================================
+\begin{cdctableau}{L{2.1cm}|L{2.5cm}|L{2.5cm}|Y}{\thd{Table} & \thd{Colonne} & \thd{Type} & \thd{Description}}
+stations & station\_id & TEXT, PK & Identifiant de la ville (\fichier{paris}, \fichier{lille}…) \cdcligne
+stations & name & TEXT & Nom affiché \cdcligne
+stations & latitude, longitude & DOUBLE PRECISION & Coordonnées interrogées \cdcligne
+measurements & station\_id & TEXT, PK, FK & Ville mesurée \cdcligne
+measurements & observed\_at & TIMESTAMPTZ, PK & Instant de la mesure, en UTC \cdcligne
+measurements & source & TEXT, PK & Provenance : \fichier{archive} ou \fichier{current} \cdcligne
+measurements & temperature\_c & NUMERIC(5,2) & Température à 2 m, de −90 à 60 °C \cdcligne
+measurements & humidity\_pct & NUMERIC(5,2) & Humidité relative à 2 m, de 0 à 100 \% \cdcligne
+measurements & wind\_speed\_kmh & NUMERIC(5,1) & Vitesse du vent à 10 m, de 0 à 400 km/h \cdcligne
+measurements & ingested\_at & TIMESTAMPTZ & Date de la dernière écriture \cdcligne
+rejects & reject\_id & BIGSERIAL, PK & Identifiant technique \cdcligne
+rejects & station\_id & TEXT & Ville indiquée dans la donnée, si présente \cdcligne
+rejects & observed\_at & TIMESTAMPTZ & Horodatage de la donnée, s'il est lisible \cdcligne
+rejects & reason & TEXT & Raison du rejet \cdcligne
+rejects & payload & JSONB & Donnée d'origine \cdcligne
+rejects & payload\_hash & TEXT & Empreinte SHA-256 de la donnée \cdcligne
+rejects & rejected\_at & TIMESTAMPTZ & Date du rejet \cdcligne
+\end{cdctableau}
+
+% =====================================================================
+\section{Structures Redis}
+% =====================================================================
+Redis contient les indicateurs fixés par D-19 et D-20 :
+
+\begin{cdctableau}{L{4cm}|L{1.8cm}|Y}{\thd{Clé} & \thd{Type} & \thd{Contenu}}
+\fichier{meteo:latest:<ville>} & Hash & Dernière mesure retenue : horodatage, source, rang de la source, température, humidité, vent \cdcligne
+\fichier{meteo:ranking:temp} & Sorted Set & Ville → température de la mesure retenue (classement) \cdcligne
+\fichier{meteo:stats:<ville>} & Hash & Température moyenne sur 24 h et nombre de mesures uniques en base \cdcligne
+\end{cdctableau}
+
+\subsection{Règles de mise à jour}
+La dernière mesure d'une ville est remplacée selon l'ordre (horodatage, rang de la source), avec \fichier{current} = 2 et \fichier{archive} = 1 :
+\begin{itemize}
+  \item une mesure plus récente, ou de même horodatage et de rang supérieur, remplace la mesure retenue ;
+  \item une mesure de même horodatage et de même source remplace les valeurs : une relecture ne change rien, une correction est appliquée ;
+  \item une mesure plus ancienne, ou de rang inférieur à horodatage égal, est ignorée ;
+  \item si la mesure retenue n'a pas de température, la ville est retirée du classement.
+\end{itemize}
+Le Hash et le Sorted Set sont modifiés par un seul script Lua, donc toujours ensemble. Les statistiques ne sont jamais incrémentées : elles sont recalculées depuis PostgreSQL et écrasées, si bien qu'un rejeu ne fait pas varier le nombre de mesures.
+
+\begin{encadre}[Cohérence avec PostgreSQL]
+Redis n'est écrit qu'après la validation de la transaction PostgreSQL, avec les valeurs qui viennent d'y être enregistrées. Au démarrage, le consommateur reconstruit Redis depuis PostgreSQL avec la même règle :
+\fichier{DISTINCT ON (station\_id) … ORDER BY station\_id, observed\_at DESC, rang DESC}.
+\end{encadre}
+
+% =====================================================================
+\section{Contrat des messages Kafka}
+% =====================================================================
+Chaque message de \fichier{meteo.measurements} a pour clé l'identifiant de la ville (D-17) et contient les champs suivants.
+
+\begin{cdctableau}{L{3.2cm}|L{3.8cm}|Y}{\thd{Champ} & \thd{Valeurs} & \thd{Rôle}}
+\fichier{schema\_version} & \fichier{1} & Version du contrat ; une version inconnue est rejetée \cdcligne
+\fichier{station\_id} & identifiant de ville & Ville mesurée, égale à la clé du message \cdcligne
+\fichier{observed\_at} & ISO 8601, UTC & Horodatage d'origine, conservé en rejeu \cdcligne
+\fichier{source} & \fichier{archive}, \fichier{current} & Provenance de la donnée ; entre dans la clé PostgreSQL \cdcligne
+\fichier{mode} & \fichier{replay}, \fichier{live}, \fichier{test} & Mode d'exécution ; n'entre pas dans la clé \cdcligne
+mesures & °C, \%, km/h & \fichier{temperature\_c}, \fichier{humidity\_pct}, \fichier{wind\_speed\_kmh} \cdcligne
+\fichier{produced\_at} & ISO 8601, UTC & Date de publication \cdcligne
+\end{cdctableau}
+
+\Needspace{6\baselineskip}
+\begin{code}
+{"schema_version": 1, "station_id": "paris",
+ "observed_at": "2026-12-14T09:15:00Z", "source": "current", "mode": "live",
+ "temperature_c": 6.8, "humidity_pct": 81, "wind_speed_kmh": 12.3,
+ "produced_at": "2026-12-14T09:16:02Z"}
+\end{code}
+
+Un message de \fichier{meteo.rejects} reprend le message d'origine avec la raison du rejet et sa position dans Kafka :
+\Needspace{7\baselineskip}
+\begin{code}
+{"schema_version": 1, "reason": "out_of_range:humidity_pct", "stage": "consumer",
+ "topic": "meteo.measurements", "partition": 1, "offset": 418, "key": "lyon",
+ "payload": {"station_id": "lyon", "observed_at": "2026-12-14T09:15:00Z",
+             "source": "current", "humidity_pct": 250},
+ "rejected_at": "2026-12-14T09:15:04Z"}
+\end{code}
+
+% =====================================================================
+\section{Fichiers JSON Lines}
+% =====================================================================
+La couche brute (\fichier{data/raw/}) conserve chaque réponse de l'API telle quelle, à raison d'une ligne par appel, avec la date et la requête d'origine :
+\begin{code}
+{"fetched_at": "2026-12-14T09:35:04Z", "source": "archive",
+ "request": "https://archive-api.open-meteo.com/v1/archive?latitude=48.8566&...",
+ "station_id": "paris",
+ "response": { ...réponse de l'API, telle quelle... }}
+\end{code}
+Le fichier de rejeu (\fichier{data/replay/}) utilise exactement le même format. Il contient des réponses réelles de l'API Archive et il est versionné pour fonctionner sans réseau.
+
+\end{document}

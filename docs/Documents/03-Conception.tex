@@ -1,0 +1,187 @@
+% =====================================================================
+%  METEOFLOW — 03 · CONCEPTION
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\makeatletter\def\input@path{{../Resources/}{../../Resources/}}\makeatother
+\usepackage{document-style}
+\input{meteoflow.tex}
+\newcommand{\TypeDocument}{Dossier de conception}
+\newcommand{\TitreEnTete}{Conception \NomProduit}
+
+\begin{document}
+\couverture
+\suivi
+\sommaire
+
+% =====================================================================
+\section{Principes de conception}
+% =====================================================================
+MeteoFlow repose sur six principes, qui guident toutes les décisions de ce document :
+\begin{enumerate}
+  \item \textbf{Une seule chaîne de validation.} Le lot et le flux nettoient et valident les données avec le même code : une mesure acceptée par l'un l'est aussi par l'autre.
+  \item \textbf{PostgreSQL fait foi.} Redis n'est qu'une vue rapide, reconstructible à tout moment depuis PostgreSQL.
+  \item \textbf{Toute écriture est idempotente.} Relancer un traitement ou relire un message ne change pas le résultat.
+  \item \textbf{Une donnée invalide n'arrête rien.} Elle est isolée avec sa raison, et le traitement continue.
+  \item \textbf{La provenance et le mode sont distincts.} La source d'une mesure (\fichier{archive} ou \fichier{current}) décrit d'où elle vient ; le mode d'exécution (\fichier{replay}, \fichier{live} ou \fichier{test}) décrit comment le programme tourne.
+  \item \textbf{Le rejeu utilise des données réelles.} Les données synthétiques sont réservées aux tests.
+\end{enumerate}
+
+% =====================================================================
+\section{Organisation du code}
+% =====================================================================
+Conformément à D-12, le code Python est découpé en modules à responsabilité unique, regroupés dans le paquet \fichier{pipeline/} et lancés par des services Docker distincts.
+
+\begin{itemize}
+  \item \textbf{Configuration et référentiel} : \fichier{config.py} lit les variables d'environnement et le mode d'exécution ; \fichier{stations.py} décrit les cinq villes.
+  \item \textbf{Accès aux sources} : \fichier{openmeteo.py} interroge l'API avec un délai maximal et de nouvelles tentatives ; \fichier{replay.py} lit le fichier de rejeu.
+  \item \textbf{Traitement} : \fichier{cleaning.py} éclate, normalise, valide et dédoublonne les mesures.
+  \item \textbf{Stockage} : \fichier{db.py} écrit dans PostgreSQL et détecte les heures manquantes ; \fichier{redis\_store.py} maintient les indicateurs Redis ; \fichier{kafka\_utils.py} crée le producteur, le consommateur et les topics.
+  \item \textbf{Programmes} : \fichier{batch.py} charge l'historique, \fichier{producer.py} publie les mesures, \fichier{consumer.py} les stocke, \fichier{dashboard.py} les affiche.
+\end{itemize}
+Les données synthétiques et les anomalies utilisées par les tests sont isolées dans \fichier{tests/fixtures.py}.
+
+% =====================================================================
+\section{Sources de données et modes d'exécution}
+% =====================================================================
+\subsection{Choix de l'API historique}
+L'\textbf{API Archive} est la source historique retenue et fournit une série horaire de réanalyse. L'arbitrage P-01 est clôturé.
+
+Le lot vérifie la disponibilité réelle pour les cinq villes et retient E, le dernier jour UTC complet disponible dans Archive. La collecte initiale couvre E moins 29 jours à E inclus (C-07). Les journées postérieures à E sont hors de la fenêtre attendue.
+
+\subsection{Trois modes d'exécution}
+\begin{itemize}
+  \item \textbf{\fichier{replay}} (par défaut, D-24) : hors ligne. Le lot et le producteur lisent le fichier de rejeu, composé de réponses réelles de l'API Archive. C'est le mode de correction.
+  \item \textbf{\fichier{live}} : le lot interroge l'API Archive, le producteur interroge l'API actuelle toutes les 15 minutes (D-06).
+  \item \textbf{\fichier{test}} : le producteur génère des données synthétiques et des anomalies dans un environnement isolé des données réelles, pour les tests automatiques et la démonstration du topic de rejets.
+\end{itemize}
+
+\subsection{Fonctionnement du rejeu}
+Le jeu prévu dans \fichier{data/replay/} couvrira 32 jours de données réelles pour les cinq villes, de E moins 31 jours à E inclus. Chaque ligne conservera la réponse originale, avec ses horodatages et unités, ainsi que la requête et la date d'extraction. Le rejeu se déroule ainsi :
+\begin{enumerate}
+  \item le lot charge les 30 premiers jours depuis ce fichier, par le même code que pour la couche brute ;
+  \item le producteur publie les deux derniers jours dans l'ordre chronologique, une heure de mesures des cinq villes toutes les 2 secondes, sans fabriquer de valeurs intermédiaires à 15 minutes (D-09) ;
+  \item chaque message garde l'horodatage et la source d'origine (\fichier{archive}) ; seul le champ \fichier{mode = replay} signale le rejeu ;
+  \item en fin de fichier, le producteur s'arrête.
+\end{enumerate}
+Rejouer une mesure déjà enregistrée n'augmente jamais le nombre de mesures uniques : la clé D-15 l'identifie et \fichier{ON CONFLICT} l'absorbe.
+
+% =====================================================================
+\section{Nettoyage et validation}
+% =====================================================================
+Chaque réponse de l'API, ou chaque message Kafka, suit la même chaîne :
+\begin{enumerate}
+  \item \textbf{Éclatement} : les tableaux horaires parallèles de la réponse deviennent une ligne par heure et par ville.
+  \item \textbf{Normalisation} : l'horodatage est converti en UTC au format ISO 8601 (\fichier{2026-12-14T10:00} devient \fichier{2026-12-14T10:00:00Z}), les unités sont contrôlées et la source est renseignée.
+  \item \textbf{Validation} : la ville doit être connue ; l'horodatage lisible, avec fuseau et non futur ; les valeurs numériques et dans les bornes physiques ; la version du contrat connue.
+  \item \textbf{Valeurs manquantes} : une valeur isolée absente est conservée à \fichier{NULL} ; une mesure sans aucune valeur est rejetée.
+  \item \textbf{Dédoublonnage} : une seule mesure par clé \fichier{(station\_id, observed\_at, source)} est conservée dans un lot.
+\end{enumerate}
+Les bornes sont identiques aux contraintes de PostgreSQL : de −90 à 60 °C pour la température, de 0 à 100 \% pour l'humidité et de 0 à 400 km/h pour le vent. L'API est interrogée en km/h : aucune conversion n'est nécessaire.
+
+% =====================================================================
+\section{Traitement par lots}
+% =====================================================================
+Le lot charge l'historique au pas horaire (D-23) ; la figure~\ref{fig:batch} résume son déroulement.
+
+\subsection{Chargement incrémental}
+Pour chaque ville, le lot lit le dernier horodatage chargé (\fichier{max(observed\_at)} pour la source \fichier{archive}) et ne demande que la suite. La réponse brute est écrite dans \fichier{data/raw/}, puis les mesures et les rejets de la ville sont enregistrés dans une seule transaction. Une panne en cours de route n'enregistre donc rien de partiel pour la ville concernée.
+
+\subsection{Détection des heures manquantes}
+Une panne, une réponse partielle ou une donnée rejetée peut laisser des heures vides avant le dernier horodatage. En mode réel, le lot compare les heures attendues sur les 30 jours complets définis par C-07 aux mesures présentes, regroupe les heures manquantes en plages de jours et les redemande à l'API. En mode rejeu, la vérification s'appuie sur les 30 premiers jours du jeu local.
+
+Une heure rejetée n'est pas exclue définitivement : elle reste dans les heures manquantes et elle est redemandée une fois à chaque nouveau lancement. Si la donnée est devenue valide, elle est chargée normalement ; sinon, le même rejet est retrouvé et n'est pas enregistré deux fois. Le lot journalise le nombre d'heures récupérées et le nombre d'heures encore absentes.
+
+\cdcfigure[0.8\linewidth]{flux-batch.pdf}{Traitement par lots : chargement, rejets et récupération des heures manquantes}{fig:batch}
+
+
+% =====================================================================
+\section{Traitement en flux}
+% =====================================================================
+Le producteur publie chaque mesure dans \fichier{meteo.measurements}, avec l'identifiant de la ville comme clé (D-17). Kafka préserve l'ordre de publication dans la partition de la ville. Une réponse de l'API inexploitable part directement dans \fichier{meteo.rejects}.
+
+Le consommateur lit les messages par lots. Les messages invalides partent dans \fichier{meteo.rejects}, avec leur raison, leur topic, leur partition et leur offset, sans arrêter le traitement. Les mesures valides sont écrites dans PostgreSQL en une transaction, puis Redis est mis à jour. Les offsets ne sont validés qu'ensuite, de façon synchrone. Si une étape échoue, le consommateur s'arrête sans valider ; Docker le relance et le lot est relu depuis le dernier offset validé.
+
+La figure~\ref{fig:stream} résume ce cycle.
+
+\cdcfigure[0.8\linewidth]{flux-stream.pdf}{Traitement en flux : du producteur à la validation des offsets}{fig:stream}
+
+
+% =====================================================================
+\section{Doublons, corrections et reprises}
+% =====================================================================
+Le traitement est conçu pour qu'aucune relecture ne fausse les données :
+\begin{itemize}
+  \item un lot relancé ou un message relu ne modifie rien : \fichier{ON CONFLICT} ne réécrit une ligne que si ses valeurs changent ;
+  \item une même ville au même instant peut avoir une mesure \fichier{archive} et une mesure \fichier{current} : ce sont deux lignes distinctes ;
+  \item une valeur corrigée, à clé identique, remplace l'ancienne dans PostgreSQL, et dans Redis si c'est la mesure retenue ;
+  \item un message plus ancien que la mesure retenue met à jour PostgreSQL mais pas la dernière mesure de Redis ;
+  \item si Redis est vidé, le consommateur le reconstruit depuis PostgreSQL à son démarrage, avec la même règle de sélection.
+\end{itemize}
+
+\begin{encadre}[Règle de la dernière mesure (C-05)]
+Pour chaque ville, Redis retient la mesure la plus récente. À horodatage égal, la source \fichier{current} l'emporte sur \fichier{archive}. À horodatage et source égaux, la valeur reçue remplace la précédente : une relecture ne change rien, une correction est appliquée.
+\end{encadre}
+
+% =====================================================================
+\section{Restitution}
+% =====================================================================
+Le tableau de bord comporte trois vues (D-21). Les rejets ne font pas l'objet d'une vue : ils se consultent dans la table \fichier{rejects} et le topic \fichier{meteo.rejects}.
+
+\subsection{Situation actuelle}
+Cette vue lit Redis. Elle affiche pour chaque ville la dernière mesure retenue (température, humidité, vent, horodatage et source), la moyenne et le nombre de mesures, ainsi que le classement des températures (D-20). Elle se rafraîchit toutes les 5 secondes.
+
+\subsection{Historique}
+Cette vue lit PostgreSQL. L'utilisateur choisit une ville, une variable, une période et une source ; la vue trace la courbe correspondante, au pas horaire ou journalier.
+
+\subsection{Comparaison}
+Cette vue compare les cinq villes sur une même période, à partir de PostgreSQL : courbes superposées, minimum, moyenne et maximum par ville. Elle reprend le classement actuel des températures depuis Redis.
+
+% =====================================================================
+\section{Plan de tests}
+% =====================================================================
+Les scénarios suivants seront exécutés à l'étape de tests ; aucun résultat n'est présumé ici.
+
+\begin{cdctableau}{L{1.1cm}|L{3.6cm}|Y}{\thd{ID} & \thd{Test} & \thd{Résultat attendu}}
+\id{TC-01} & Validation des messages & Chaque message invalide reçoit la raison de rejet attendue \cdcligne
+\id{TC-02} & Nouvelles tentatives HTTP & Réessais sur 429, 5xx et délai dépassé ; aucun réessai sur 400 \cdcligne
+\id{TC-03} & Idempotence du lot & Aucune ligne ajoutée au deuxième lancement \cdcligne
+\id{TC-04} & Chargement incrémental & Seule la nouvelle période est demandée \cdcligne
+\id{TC-05} & Heures manquantes & Les heures supprimées sont redemandées et rechargées \cdcligne
+\id{TC-06} & Heure rejetée devenue valide & L'heure est chargée au lancement suivant \cdcligne
+\id{TC-07} & Clé D-15 & Une mesure \fichier{archive} et une \fichier{current} au même instant coexistent \cdcligne
+\id{TC-08} & Topic de rejets & En mode \fichier{test}, les invalides arrivent dans \fichier{meteo.rejects} ; le consommateur continue \cdcligne
+\id{TC-09} & Offsets après écriture & Un arrêt avant validation entraîne une relecture, sans doublon ni perte \cdcligne
+\id{TC-10} & Idempotence Redis & Une relecture ou un message plus ancien laisse le Hash et le Sorted Set inchangés \cdcligne
+\id{TC-11} & Règle des sources & À horodatage égal, \fichier{current} est retenue quel que soit l'ordre d'arrivée \cdcligne
+\id{TC-12} & Correction de valeur & PostgreSQL et Redis reflètent la nouvelle valeur \cdcligne
+\id{TC-13} & Reconstruction du cache & Après vidage, Redis est identique au calcul depuis PostgreSQL \cdcligne
+\id{TC-14} & Rejeu hors ligne & Sans réseau, une heure est publiée toutes les 2 s, horodatages et source conservés \cdcligne
+\id{TC-15} & Rejeu d'une mesure existante & Le nombre de mesures uniques n'augmente pas \cdcligne
+\id{TC-16} & Vue Situation actuelle & Les valeurs lues dans Redis évoluent pendant le rejeu \cdcligne
+\id{TC-17} & Vue Historique & La courbe correspond à la période choisie \cdcligne
+\id{TC-18} & Vue Comparaison & Les cinq villes sont comparées sur la période choisie \cdcligne
+\id{TC-19} & Démarrage complet & Un clone neuf démarre avec \fichier{docker compose up} \cdcligne
+\end{cdctableau}
+
+% =====================================================================
+\section{Matrice de traçabilité}
+% =====================================================================
+\begin{cdctableau}{L{1.1cm}|L{4.6cm}|L{3.2cm}|Y}{\thd{ID} & \thd{Fonctionnalité} & \thd{Décisions} & \thd{Tests}}
+\id{F-01} & Collecte de l'historique & D-01, D-07, D-23 & TC-03, TC-04 \cdcligne
+\id{F-02} & Données brutes & D-10 & TC-03 \cdcligne
+\id{F-03} & Nettoyage et validation & D-05 & TC-01 \cdcligne
+\id{F-04} & Chargement idempotent & D-14, D-15 & TC-03, TC-07 \cdcligne
+\id{F-05} & Chargement incrémental & D-07, D-14 & TC-04, TC-05, TC-06 \cdcligne
+\id{F-06} & Collecte périodique & D-06, D-23 & TC-02 \cdcligne
+\id{F-07} & Publication dans Kafka & D-16, D-17, D-18 & TC-14 \cdcligne
+\id{F-08} & Consommation et stockage & D-15, D-16 & TC-09, TC-15 \cdcligne
+\id{F-09} & Indicateurs Redis & D-19, D-20 & TC-10 à TC-13 \cdcligne
+\id{F-10} & Vue Historique & D-21 & TC-17 \cdcligne
+\id{F-11} & Vue Situation actuelle & D-20, D-21 & TC-16 \cdcligne
+\id{F-12} & Vue Comparaison & D-08, D-21 & TC-18 \cdcligne
+\id{F-13} & Gestion des invalides & D-14, D-16 & TC-01, TC-08 \cdcligne
+\id{F-14} & Rejeu hors ligne & D-09, D-24 & TC-14, TC-15 \cdcligne
+\id{F-15} & Démarrage Docker Compose & D-12, D-13 & TC-19 \cdcligne
+\end{cdctableau}
+
+\end{document}

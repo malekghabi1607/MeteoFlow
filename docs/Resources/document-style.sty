@@ -1,0 +1,290 @@
+% =====================================================================
+%  document-style.sty — Style commun du Developer-Toolkit (design OrderFlow V1)
+%  Utilisé par les modèles 01 à 09 du dossier Templates/.
+%  À compiler avec XeLaTeX ou LuaLaTeX (police système via fontspec).
+% =====================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{document-style}[2026/11/23 Developer-Toolkit - design OrderFlow]
+
+% ---------- Langue et police ----------
+\RequirePackage{fontspec}
+\RequirePackage{polyglossia}
+\setmainlanguage{french}
+\RequirePackage{csquotes}
+% Segoe UI (police du document Word d'origine) si elle est installée,
+% sinon Inter, sinon Fira Sans, sinon la police par défaut.
+\IfFontExistsTF{Segoe UI}{%
+  \setmainfont{Segoe UI}[BoldFont={Segoe UI Bold}, ItalicFont={Segoe UI Italic}, BoldItalicFont={Segoe UI Bold Italic}]%
+}{\IfFontExistsTF{Inter}{\setmainfont{Inter}}{%
+  \IfFontExistsTF{Fira Sans}{\setmainfont{Fira Sans}}{}}}
+\renewcommand{\familydefault}{\rmdefault}
+
+% ---------- Page ----------
+\RequirePackage[a4paper,top=2.3cm,bottom=2.1cm,left=2cm,right=2cm,headheight=14pt,headsep=0.6cm,footskip=1cm]{geometry}
+\RequirePackage[table]{xcolor}
+\RequirePackage{graphicx}
+\graphicspath{{../../Resources/}{../Resources/}{Resources/}}
+\RequirePackage{array,tabularx,xltabular,multirow,colortbl}
+\RequirePackage{enumitem}
+\RequirePackage{titlesec}
+\RequirePackage{fancyhdr}
+\RequirePackage{lastpage}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{caption}
+\RequirePackage{float}
+\RequirePackage{needspace}
+\RequirePackage{tocloft}
+\RequirePackage{etoolbox}
+\RequirePackage{pgffor}
+\RequirePackage{fancyvrb}
+\RequirePackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\linespread{1.12}
+\raggedbottom
+\RequirePackage{ragged2e}
+\AtBeginDocument{\RaggedRight}
+
+% ---------- Couleurs ----------
+\definecolor{cdcOrange}{HTML}{E67E22}
+\definecolor{cdcOrangeFonce}{HTML}{B35A12}
+\definecolor{cdcOrangeClair}{HTML}{FDF2E7}
+\definecolor{cdcTexte}{HTML}{333333}
+\definecolor{cdcGris}{HTML}{595959}
+\definecolor{cdcGrisClair}{HTML}{F7F7F7}
+\definecolor{cdcBordure}{HTML}{BFBFBF}
+\color{cdcTexte}
+
+% ---------- Listes : tiret cadratin comme dans le modèle ----------
+\setlist[itemize]{label=—, leftmargin=1.2cm, labelsep=0.4cm, itemsep=2pt, topsep=4pt}
+\setlist[enumerate]{leftmargin=1.2cm, itemsep=2pt, topsep=4pt}
+
+% ---------- Titres ----------
+\setcounter{secnumdepth}{2}
+\setcounter{tocdepth}{2}
+\renewcommand{\thesection}{\arabic{section}.}
+\renewcommand{\thesubsection}{\arabic{section}.\arabic{subsection}}
+\titleformat{\section}{\color{cdcOrange}\fontsize{16}{20}\selectfont\bfseries}{\thesection}{0.4em}{}[\global\cdc@titretrue\nopagebreak]
+\titleformat{\subsection}{\color{cdcOrange}\fontsize{12}{15}\selectfont\bfseries}{\thesubsection}{0.4em}{}[\global\cdc@titretrue\nopagebreak]
+\titleformat{\subsubsection}{\color{cdcOrange}\normalsize\bfseries}{}{0em}{}
+\titlespacing*{\section}{0pt}{18pt}{8pt}
+\titlespacing*{\subsection}{0pt}{12pt}{4pt}
+\titlespacing*{\subsubsection}{0pt}{8pt}{2pt}
+
+% Un titre n'est jamais laissé seul en bas de page
+\newif\ifcdc@titre
+\AddToHook{para/begin}{\global\cdc@titrefalse}
+\newcommand{\cdc@garder}[1]{\ifcdc@titre\nobreak\@nobreaktrue\else\Needspace{#1}\fi}
+\AtBeginDocument{\preto\section{\cdc@garder{0.3\textheight}}\preto\subsection{\cdc@garder{0.17\textheight}}}
+% Section non numérotée mais présente au sommaire (Suivi du document, Conclusion…)
+\newcommand{\sectionnonnumerotee}[1]{\section*{#1}\addcontentsline{toc}{section}{#1}}
+\newcommand{\soussectionnonnumerotee}[1]{\subsection*{#1}\addcontentsline{toc}{subsection}{#1}}
+
+% Annexes : « Annexe A — Titre », sous-sections A.1, A.2…
+\newcommand{\annexes}{%
+  \setcounter{section}{0}%
+  \renewcommand{\thesection}{\Alph{section}}%
+  \renewcommand{\thesubsection}{\Alph{section}.\arabic{subsection}}%
+  \titleformat{\section}{\color{cdcOrange}\fontsize{16}{20}\selectfont\bfseries}{Annexe \thesection\ —}{0.4em}{}%
+  \addtocontents{toc}{\protect\renewcommand{\protect\cftsecpresnum}{Annexe }\protect\renewcommand{\protect\cftsecaftersnum}{ —}\protect\setlength{\protect\cftsecnumwidth}{6em}}%
+}
+
+% ---------- Sommaire ----------
+\renewcommand{\contentsname}{Sommaire}
+\gappto\captionsfrench{\renewcommand{\contentsname}{Sommaire}\renewcommand{\figurename}{Figure}\renewcommand{\tablename}{Tableau}}
+\tocloftpagestyle{fancy}
+\renewcommand{\cfttoctitlefont}{\color{cdcOrange}\fontsize{16}{20}\selectfont\bfseries}
+\renewcommand{\cftsecfont}{\color{cdcTexte}}
+\renewcommand{\cftsecpagefont}{\color{cdcTexte}}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\renewcommand{\cftsubsecfont}{\color{cdcTexte}\small}
+\renewcommand{\cftsubsecpagefont}{\color{cdcTexte}\small}
+\setlength{\cftbeforesecskip}{4pt}
+\setlength{\cftsubsecindent}{1.2em}
+\setlength{\cftsecnumwidth}{1.6em}
+\setlength{\cftsubsecnumwidth}{2.4em}
+
+% ---------- En-tête et pied de page ----------
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrule}{{\color{cdcOrange}\hrule height 0.6pt}}
+\renewcommand{\footrule}{{\color{cdcBordure}\hrule height 0.4pt}\vspace{3pt}}
+\renewcommand{\footrulewidth}{0.4pt}
+\fancyhead[R]{\color{cdcOrange}\footnotesize\bfseries \TitreEnTete\ifdefined\VersionDoc\ — version \VersionDoc\fi}
+\fancyfoot[C]{\color{cdcGris}\scriptsize \TitreEnTete\ifdefined\VersionDoc\ — version \VersionDoc\fi\ — \Entreprise, \Diffusion\hspace{2em}\thepage\ / \pageref*{LastPage}}
+\AtBeginDocument{\providecommand{\TitreEnTete}{Cahier des charges \NomProduit}}
+\fancypagestyle{couverture}{\fancyhf{}\renewcommand{\headrule}{}\renewcommand{\footrulewidth}{0pt}\renewcommand{\footrule}{}}
+
+% ---------- Légendes : « Figure n — Légende » ----------
+\DeclareCaptionLabelSeparator{cadratin}{ — }
+\captionsetup{font={small,it,color=cdcGris}, labelfont={small,it,color=cdcGris}, labelsep=cadratin, justification=centering, skip=6pt}
+\captionsetup[table]{position=above}
+
+% Figure centrée en une commande : \cdcfigure[largeur]{fichier}{légende}{label}
+\newcommand{\cdcfigure}[4][0.9\linewidth]{%
+  \par\ifcdc@titre\nobreak\fi\addvspace{8pt}\noindent\begin{minipage}{\linewidth}\centering
+  \includegraphics[width=#1]{#2}\captionof{figure}{#3}\label{#4}\end{minipage}\par\addvspace{10pt}}
+
+% ---------- Encadré (« En une phrase », conditions, priorités) ----------
+\newtcolorbox{encadre}[1][]{enhanced, breakable, colback=cdcOrangeClair, colframe=cdcOrange, boxrule=0pt,
+  leftrule=3pt, arc=0pt, outer arc=0pt, left=8pt, right=8pt, top=5pt, bottom=5pt, fontupper=\small,
+  title={#1}, coltitle=cdcOrangeFonce, fonttitle=\small\bfseries, colbacktitle=cdcOrangeClair,
+  attach title to upper={\par\smallskip}, before skip=6pt, after skip=10pt}
+
+% ---------- Consignes de rédaction (masquables) ----------
+\newif\ifconsignes \consignestrue
+\newcommand{\consigne}[1]{\ifconsignes\leavevmode{\color{cdcGris}\itshape [#1]}\fi}
+\let\aide\consigne
+% ---------- Formulaires à imprimer ----------
+\newcommand{\ligne}{\leavevmode{\color{cdcBordure}\hrulefill}}
+\newcommand{\reponse}[1]{\par\nopagebreak\noindent\parbox{\linewidth}{\foreach\i in {1,...,#1}{\vspace{13pt}\noindent\ligne\par}}\par\vspace{6pt}}
+\newcommand{\question}[2]{\par\noindent{\bfseries #1}\par\if\relax\detokenize{#2}\relax\else\nopagebreak{\color{cdcGris}\small\itshape #2}\par\fi\nopagebreak}
+\newcommand{\case}[1]{\mbox{{\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.7pt}\raisebox{-1pt}{\fcolorbox{cdcTexte}{white}{\rule{0pt}{8pt}\rule{8pt}{0pt}}}}\hspace{5pt}#1}\hspace{20pt}}
+\newcommand{\casecochee}[1]{\mbox{{\setlength{\fboxsep}{0pt}\setlength{\fboxrule}{0.7pt}\raisebox{-1pt}{\fcolorbox{cdcTexte}{cdcOrange}{\rule{0pt}{8pt}\rule{8pt}{0pt}}}}\hspace{5pt}\textbf{#1}}\hspace{20pt}}
+\newcommand{\aremplir}[1]{\leavevmode{\color{cdcOrangeFonce}[#1]}}
+
+% ---------- Blocs de module ----------
+\newcommand{\champ}[2]{\par\noindent{\color{cdcOrange}\bfseries #1 :}~{#2}\par\vspace{-2pt}}
+\newcommand{\objectif}[1]{\champ{Objectif}{#1}}
+\newcommand{\utilisateurs}[1]{\champ{Utilisateurs}{#1}}
+\newcommand{\scenario}[1]{\champ{Scénario}{\itshape #1}}
+
+% ---------- Tableaux ----------
+\renewcommand{\arraystretch}{1.35}
+\arrayrulecolor{cdcBordure}
+\setlength{\arrayrulewidth}{0.4pt}
+\setlength{\tabcolsep}{5pt}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\entete}{\rowcolor{cdcOrange}}
+\newcommand{\thd}[1]{\leavevmode\textcolor{white}{\bfseries #1}}
+\newcommand{\id}[1]{\leavevmode\textbf{#1}}
+
+% Tableau générique à en-tête orange répété et lignes alternées.
+%  \begin{cdctableau}{spécification des colonnes}{En-tête 1 & En-tête 2 & …}
+%    cellule & cellule \\
+%  \end{cdctableau}
+\newenvironment{cdctableau}[3][\footnotesize]{%
+  \par#1
+  \rowcolors{2}{white}{cdcGrisClair}%
+  \xltabular{\linewidth}{|#2|}
+  \hline\entete #3 \\ \hline
+  \endfirsthead
+  \hline\entete #3 \\ \hline
+  \endhead
+  \hline
+  \endfoot
+}{\hline\endxltabular\normalsize\vspace{4pt}}
+\newcommand{\cdcligne}{\\ \hline}
+
+% --- Tableaux spécialisés (même rendu que le modèle) ---
+% Exigences : \begin{exigences} \exigence{EF-01}{Texte}{Must}{Exprimé} \end{exigences}
+\newenvironment{exigences}{\cdctableau{L{1.4cm}|Y|L{1.6cm}|L{2.6cm}}{\thd{ID} & \thd{Exigence} & \thd{Priorité} & \thd{Statut}}}{\endcdctableau}
+\newcommand{\exigence}[4]{\id{#1} & #2 & #3 & #4 \cdcligne}
+% Exigences non fonctionnelles : \exigencenf{ENF-01}{Texte}{Cible}
+\newenvironment{exigencesnf}{\cdctableau{L{1.4cm}|Y|L{4.4cm}}{\thd{ID} & \thd{Exigence} & \thd{Cible}}}{\endcdctableau}
+\newcommand{\exigencenf}[3]{\id{#1} & #2 & #3 \cdcligne}
+% Règles métier : \regle{RG-01}{Texte}{Statut}
+\newenvironment{regles}{\cdctableau{L{1.4cm}|Y|L{2.6cm}}{\thd{ID} & \thd{Règle} & \thd{Statut}}}{\endcdctableau}
+\newcommand{\regle}[3]{\id{#1} & #2 & #3 \cdcligne}
+% Cas d'utilisation : \casutil{CU-01}{Acteur et situation}{Déroulement et résultat}{Exigences}
+\newenvironment{casutilisation}{\cdctableau{L{1.3cm}|L{4cm}|Y|L{2.8cm}}{\thd{ID} & \thd{Acteur et situation} & \thd{Déroulement et résultat} & \thd{Exigences}}}{\endcdctableau}
+\newcommand{\casutil}[4]{\id{#1} & #2 & #3 & #4 \cdcligne}
+% Critères d'acceptation : \critere{CA-01}{Réf.}{Étant donné}{Quand}{Alors}{Statut}
+\newenvironment{criteres}{\cdctableau[\scriptsize]{L{1.2cm}|L{1.8cm}|Y|L{3cm}|L{3.4cm}|L{1.7cm}}{\thd{ID} & \thd{Réf.} & \thd{Étant donné} & \thd{Quand} & \thd{Alors} & \thd{Statut}}}{\endcdctableau}
+\newcommand{\critere}[6]{\id{#1} & #2 & #3 & #4 & #5 & #6 \cdcligne}
+% Décisions : \decision{D-01}{Sujet}{Proposition}{Qui décide}{Échéance}{Statut}
+\newenvironment{decisions}{\cdctableau[\scriptsize]{L{1.1cm}|L{3.4cm}|Y|L{2.4cm}|L{2.2cm}|L{1.8cm}}{\thd{ID} & \thd{Sujet} & \thd{Proposition} & \thd{Qui décide} & \thd{Échéance} & \thd{Statut}}}{\endcdctableau}
+\newcommand{\decision}[6]{\id{#1} & #2 & #3 & #4 & #5 & #6 \cdcligne}
+% Risques : \risque{R-01}{Risque}{Prévention}{Responsable}
+\newenvironment{risques}{\cdctableau{L{1.1cm}|L{5cm}|Y|L{2.8cm}}{\thd{ID} & \thd{Risque} & \thd{Prévention} & \thd{Responsable}}}{\endcdctableau}
+\newcommand{\risque}[4]{\id{#1} & #2 & #3 & #4 \cdcligne}
+% Matrice des droits : \droit{Action}{Profil 1}{Profil 2}{Profil 3}{Statut}
+\newenvironment{matricedroits}[3]{\cdctableau{Y|C{1.8cm}|C{1.8cm}|C{1.6cm}|L{3.2cm}}{\thd{Action} & \thd{#1} & \thd{#2} & \thd{#3} & \thd{Statut}}}{\endcdctableau}
+\newcommand{\droit}[5]{#1 & #2 & #3 & #4 & #5 \cdcligne}
+\IfFontExistsTF{Segoe UI Symbol}{\newfontfamily\cdcsymboles{Segoe UI Symbol}}{%
+  \IfFontExistsTF{DejaVu Sans}{\newfontfamily\cdcsymboles{DejaVu Sans}}{%
+  \IfFontExistsTF{DejaVu Sans Mono}{\newfontfamily\cdcsymboles{DejaVu Sans Mono}}{\newcommand{\cdcsymboles}{}}}}
+\newcommand{\oui}{{\cdcsymboles ✓}}
+\newcommand{\non}{—}
+
+% ---------- Couverture ----------
+\newcounter{cdclignecouv}
+\newcommand{\lignecouverture}[2]{\leavevmode\textbf{#1} & \leavevmode #2 \\ \hline}
+% Lignes par défaut (cahier des charges) ; les remplacer dans config/projet.tex avec \renewcommand{\LignesCouverture}{…}
+\providecommand{\LignesCouverture}{%
+  \lignecouverture{Projet}{\Projet}
+  \lignecouverture{Version du document}{\VersionDoc}
+  \lignecouverture{Version du produit}{\VersionProduit}
+  \lignecouverture{Date}{\DateDoc}
+  \lignecouverture{Rédigé par}{\Auteur}
+  \lignecouverture{Entreprise}{\Entreprise}
+  \lignecouverture{Tuteur}{\Tuteur}
+  \lignecouverture{Statut}{\Statut}
+  \lignecouverture{Diffusion}{\Entreprise\ — \Diffusion}}
+\providecommand{\EspaceCouverture}{4.2cm}
+\newcommand{\couverture}{%
+  \thispagestyle{couverture}
+  \noindent\begin{minipage}[t]{0.5\linewidth}\includegraphics[height=1.15cm]{\LogoEntreprise}\end{minipage}%
+  \begin{minipage}[t]{0.5\linewidth}\raggedleft\includegraphics[height=1.65cm]{\LogoEcole}\end{minipage}
+  \vspace*{\EspaceCouverture}
+  \begin{center}
+    {\fontsize{20}{24}\selectfont \TypeDocument\par}\vspace{10pt}
+    {\color{cdcOrange}\fontsize{28}{34}\selectfont\bfseries \NomProduit\par}\vspace{12pt}
+    \ifdefined\SousTitre{\color{cdcGris}\large \SousTitre\par}\fi
+  \end{center}
+  \vspace{1.6cm}
+  {\small\renewcommand{\arraystretch}{1.6}\rowcolors{1}{white}{cdcGrisClair}%
+  \noindent\begin{tabularx}{\linewidth}{!{\color{cdcTexte}\vrule width 0.8pt}L{4.6cm}|Y!{\color{cdcTexte}\vrule width 0.8pt}}
+    \arrayrulecolor{cdcTexte}\hline\arrayrulecolor{cdcBordure}
+    \LignesCouverture
+    \arrayrulecolor{cdcTexte}\hline
+  \end{tabularx}}
+  \newpage
+}
+
+
+% ---------- Blocs de code et commandes ----------
+\definecolor{cdcCodeFond}{HTML}{F4F5F7}
+\IfFontExistsTF{DejaVu Sans Mono}{\setmonofont{DejaVu Sans Mono}[Scale=0.9]}{}
+\newenvironment{code}{\VerbatimEnvironment
+  \begin{tcolorbox}[enhanced, breakable, colback=cdcCodeFond, colframe=cdcBordure, boxrule=0.4pt, arc=2pt,
+    left=6pt, right=6pt, top=3pt, bottom=3pt, before skip=6pt, after skip=8pt]
+  \begin{Verbatim}[fontsize=\footnotesize]}{\end{Verbatim}\end{tcolorbox}}
+\newcommand{\fichier}[1]{\texttt{#1}}
+
+% ---------- Encadrés d'alerte ----------
+\newtcolorbox{attention}{enhanced, breakable, colback=white, colframe=cdcOrangeFonce, boxrule=0.6pt, leftrule=3pt,
+  arc=0pt, outer arc=0pt, left=8pt, right=8pt, top=5pt, bottom=5pt, fontupper=\small,
+  title={Attention}, coltitle=cdcOrangeFonce, fonttitle=\small\bfseries, colbacktitle=white,
+  attach title to upper={\par\smallskip}, before skip=6pt, after skip=10pt}
+\newenvironment{astuce}{\begin{encadre}[Astuce]}{\end{encadre}}
+
+% ---------- Pages communes ----------
+% \suividocument{lignes d'approbation} : historique, statut et approbation.
+%   ex. \suividocument{\domaine{Besoins métier}\domaine{Sécurité et accès}}
+\newcommand{\domaine}[1]{\textbf{#1} & & & & & & & \cdcligne}
+\newcommand{\suividocument}[1]{%
+  \sectionnonnumerotee{Suivi du document}
+  \soussectionnonnumerotee{Historique des versions}
+  \begin{cdctableau}{L{1.4cm}|L{1.9cm}|L{2.6cm}|Y}{\thd{Version} & \thd{Date} & \thd{Auteur} & \thd{Modifications}}
+  \VersionDoc & \DateDoc & \Auteur & Première version. \cdcligne
+  \end{cdctableau}
+  \consigne{Une ligne par version. La colonne Auteur contient un nom, pas une description.}
+  \soussectionnonnumerotee{Statut du document}
+  \begin{encadre}
+  \Statut. La version du document (\VersionDoc) est distincte de la version de l'application (\VersionProduit).
+  \end{encadre}
+  \soussectionnonnumerotee{Approbation}
+  À compléter par les validateurs. Aucune approbation n'a encore été donnée.
+  \begin{cdctableau}[\scriptsize]{L{2.8cm}|L{1.7cm}|L{1.5cm}|L{1cm}|L{1.2cm}|L{1.4cm}|Y|L{1.6cm}}{\thd{Domaine} & \thd{Validateur} & \thd{Fonction} & \thd{Version} & \thd{Date} & \thd{Décision} & \thd{Réserves} & \thd{Signature}}
+  #1
+  \end{cdctableau}}
+\newcommand{\sommaire}{\newpage\tableofcontents\newpage}
+% Documents de référence : \reference{DOC-01}{Titre}{Version}{Date}
+\newenvironment{references}{\cdctableau{L{1.6cm}|Y|L{1.6cm}|L{2cm}}{\thd{ID} & \thd{Document} & \thd{Version} & \thd{Date}}}{\endcdctableau}
+\newcommand{\reference}[4]{\id{#1} & #2 & #3 & #4 \cdcligne}
+
+\endinput

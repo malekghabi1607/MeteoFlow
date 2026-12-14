@@ -1,0 +1,4 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 440 96' width='440' height='96' font-family='Inter, sans-serif'><rect x='0' y='0' width='96' height='96' rx='22' fill='#E67E22'/>
+<path d='M28,52 a14,14 0 0 1 4,-27 a19,19 0 0 1 36,6 a11,11 0 0 1 0,21 z' fill='white'/>
+<path d='M20,64 q9,-7 18,0 t18,0 t18,0' fill='none' stroke='white' stroke-width='6' stroke-linecap='round'/>
+<path d='M20,79 q9,-7 18,0 t18,0 t18,0' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' opacity='0.75'/><text x='116' y='68' font-size='62' font-weight='700' fill='#333333' letter-spacing='-1'>Meteo<tspan fill='#E67E22'>Flow</tspan></text></svg>

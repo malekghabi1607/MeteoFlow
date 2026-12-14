@@ -1,0 +1,138 @@
+% =====================================================================
+%  METEOFLOW — 01 · CADRAGE DU PROJET
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\makeatletter\def\input@path{{../Resources/}{../../Resources/}}\makeatother
+\usepackage{document-style}
+\input{meteoflow.tex}
+\newcommand{\TypeDocument}{Cadrage du projet}
+\newcommand{\TitreEnTete}{Cadrage \NomProduit}
+
+\begin{document}
+\couverture
+\suivi
+\sommaire
+
+% =====================================================================
+\section{Contexte}
+% =====================================================================
+Le projet final du module \emph{Bases de données relationnelles et NoSQL} est la seule évaluation de l'intégration des données et de Kafka : ces notions ne figurent pas à l'examen de janvier. Il compte pour 25 \% de la note du module et doit être rendu le mardi 15 décembre 2026 à 23 h 59, sous la forme d'un dépôt GitHub privé portant l'étiquette \fichier{v1.0}.
+
+Le sujet demande un pipeline de données complet : des données réelles, récupérées auprès d'une API publique, sont chargées par lots, diffusées en continu avec Kafka, stockées dans PostgreSQL et Redis, puis affichées dans un tableau de bord Streamlit. L'ensemble démarre avec une seule commande, \fichier{docker compose up}.
+
+Documents de référence : le sujet « Projet final V3 » de M. Gueye, le guide de réalisation du projet et la documentation officielle d'Open-Meteo.
+
+% =====================================================================
+\section{Problématique et objectifs}
+% =====================================================================
+\begin{encadre}[Problématique]
+Comment collecter, fiabiliser et restituer les mesures météorologiques de cinq villes, en combinant un historique chargé par lots et des mesures récentes reçues en flux, sans perte ni doublon, y compris en cas de panne ou de relance ?
+\end{encadre}
+
+MeteoFlow doit :
+\begin{enumerate}
+  \item charger au moins 30 jours d'historique, de façon idempotente et incrémentale ;
+  \item conserver les réponses brutes de l'API pour pouvoir les retraiter ;
+  \item diffuser les mesures récentes par Kafka et les stocker sans doublon dans PostgreSQL ;
+  \item tenir à jour dans Redis les dernières mesures et des indicateurs fiables, même après une relecture des messages ;
+  \item isoler les données invalides avec la raison du rejet ;
+  \item présenter la situation actuelle, l'historique et la comparaison des villes ;
+  \item fonctionner sans réseau pour la correction, en rejouant des données historiques réelles.
+\end{enumerate}
+
+% =====================================================================
+\section{Périmètre fonctionnel}
+% =====================================================================
+Le tableau suivant fixe les quinze fonctionnalités de la version 1 et le critère qui permettra de les accepter.
+
+\begin{cdctableau}{L{1cm}|L{3.8cm}|Y|L{2.2cm}}{\thd{ID} & \thd{Fonctionnalité} & \thd{Critère d'acceptation} & \thd{Sujet}}
+\id{F-01} & Collecte de l'historique & 30 jours × 24 h présents pour les 5 villes & Obligatoire \cdcligne
+\id{F-02} & Conservation des données brutes & Chaque appel conservé en JSON Lines dans \fichier{data/raw/} & Obligatoire \cdcligne
+\id{F-03} & Nettoyage et validation & Dates en UTC, unités contrôlées, valeurs aberrantes rejetées & Obligatoire \cdcligne
+\id{F-04} & Chargement idempotent & Une deuxième exécution n'ajoute aucune ligne & Obligatoire \cdcligne
+\id{F-05} & Chargement incrémental & Seules les heures nouvelles ou manquantes sont demandées & Obligatoire \cdcligne
+\id{F-06} & Collecte périodique & Une interrogation de l'API toutes les 15 minutes & Obligatoire \cdcligne
+\id{F-07} & Publication dans Kafka & Les mesures arrivent dans \fichier{meteo.measurements} & Obligatoire \cdcligne
+\id{F-08} & Consommation et stockage & Aucun doublon ni perte après un redémarrage & Obligatoire \cdcligne
+\id{F-09} & Indicateurs Redis & Valeurs justes après relecture des messages & Obligatoire \cdcligne
+\id{F-10} & Vue Historique & Courbe sur la période choisie, lue dans PostgreSQL & Obligatoire \cdcligne
+\id{F-11} & Vue Situation actuelle & Dernières mesures lues dans Redis & Obligatoire \cdcligne
+\id{F-12} & Vue Comparaison & Les 5 villes comparées sur une même période & Validée (D-21) \cdcligne
+\id{F-13} & Gestion des invalides & Rejets du lot en table, rejets du flux dans \fichier{meteo.rejects} & Obligatoire \cdcligne
+\id{F-14} & Rejeu hors ligne & Données réelles rejouées toutes les 2 s, sans réseau & Obligatoire \cdcligne
+\id{F-15} & Démarrage Docker Compose & Un clone neuf démarre avec \fichier{docker compose up} & Obligatoire \cdcligne
+\end{cdctableau}
+
+Sont exclus de la version 1 : l'authentification, l'application mobile, les alertes météorologiques, une deuxième API, une API FastAPI, MongoDB, l'intelligence artificielle intégrée et le déploiement sur un serveur distant.
+
+% =====================================================================
+\section{Étude de l'API Open-Meteo}
+% =====================================================================
+\subsection{Conditions d'utilisation}
+Open-Meteo est gratuit et sans clé pour un usage non commercial. L'offre gratuite autorise 600 appels par minute, 5 000 par heure, 10 000 par jour et 300 000 par mois ; une requête qui porte sur de nombreuses variables, dates ou coordonnées compte pour plusieurs appels. Les données sont publiées sous licence CC BY 4.0 : Open-Meteo doit être cité.
+
+\subsection{Points d'accès}
+\begin{itemize}
+  \item \textbf{Historique} : l'API Archive (\fichier{archive-api.open-meteo.com/v1/archive}), interrogée avec \fichier{start\_date} et \fichier{end\_date}. Elle fournit des données horaires dont la disponibilité est vérifiée avant de choisir la date de fin (C-07).
+  \item \textbf{Valeurs actuelles} : l'API de prévision (\fichier{api.open-meteo.com/v1/forecast?current=…}), au pas de 15 minutes.
+\end{itemize}
+Plusieurs villes peuvent être demandées en une seule requête, en séparant les coordonnées par des virgules : la réponse est une liste dans le même ordre. En flux, une requête toutes les 15 minutes pour les cinq villes représente 96 requêtes HTTP par jour, hors reprises. Le décompte du quota dépend des paramètres de la requête.
+
+\subsection{Données collectées}
+Trois variables sont collectées, avec des unités fixes dans tout le projet : la température à 2 m (\fichier{temperature\_2m}, en °C), l'humidité relative à 2 m (\fichier{relative\_humidity\_2m}, en \%) et la vitesse du vent à 10 m (\fichier{wind\_speed\_10m}, en km/h, demandée explicitement avec \fichier{wind\_speed\_unit=kmh}). Les horodatages sont demandés en UTC (\fichier{timezone=UTC}) et normalisés au format ISO 8601.
+
+\begin{encadre}[Fréquence d'interrogation et fréquence d'actualisation]
+Interroger l'API toutes les 15 minutes permet de suivre le pas des valeurs actuelles, mais ne garantit pas une mesure nouvelle à chaque appel : les modèles sous-jacents sont recalculés toutes les une à six heures. Les appels répétés produisent alors des doublons, que la clé naturelle absorbe.
+\end{encadre}
+
+\subsection{Villes suivies}
+\begin{cdctableau}{Y|L{2.8cm}|L{2.8cm}|L{2.8cm}}{\thd{Ville} & \thd{Identifiant} & \thd{Latitude} & \thd{Longitude}}
+Paris & \fichier{paris} & 48.8566 & 2.3522 \cdcligne
+Lille & \fichier{lille} & 50.6292 & 3.0573 \cdcligne
+Lyon & \fichier{lyon} & 45.7640 & 4.8357 \cdcligne
+Annecy & \fichier{annecy} & 45.8992 & 6.1294 \cdcligne
+Genève & \fichier{geneve} & 46.2044 & 6.1432 \cdcligne
+\end{cdctableau}
+Trente jours d'historique représentent 30 × 24 × 5 = 3 600 mesures horaires.
+
+% =====================================================================
+\section{Contraintes}
+% =====================================================================
+\subsection{Contraintes techniques}
+Les technologies sont imposées par le sujet : Python, Apache Kafka, PostgreSQL, Redis, Streamlit, Docker Compose, Git et GitHub. Le projet doit en outre respecter les exigences suivantes :
+\begin{itemize}
+  \item conserver les données brutes en JSON Lines et normaliser les dates en UTC ;
+  \item charger PostgreSQL de façon idempotente (\fichier{INSERT … ON CONFLICT}) et incrémentale ;
+  \item isoler les rejets : table de rejets pour le lot, topic \fichier{meteo.rejects} pour le flux ;
+  \item limiter la durée des appels HTTP et réessayer en cas d'erreur 429 ou 5xx ;
+  \item valider les offsets Kafka seulement après une écriture réussie ;
+  \item mettre à jour Redis de façon idempotente, avec des agrégats recalculables depuis PostgreSQL ;
+  \item rejouer des données historiques réelles sans réseau ni attente ;
+  \item démarrer avec \fichier{docker compose up}, documenter les variables dans \fichier{.env.example} et ne versionner aucun secret.
+\end{itemize}
+
+\subsection{Exigences de qualité}
+Le code doit être lisible, découpé en modules, sans code mort, avec des erreurs gérées. Le nettoyage et la validation sont communs au lot et au flux. Des tests automatiques (pytest) couvrent la validation, le rejeu, l'idempotence et les nouvelles tentatives. Le README explique le démarrage en moins d'une page, les choix techniques, la gestion des doublons et des reprises, et l'utilisation de l'intelligence artificielle ; l'auteur doit pouvoir expliquer tout le code rendu.
+
+% =====================================================================
+\section{Risques}
+% =====================================================================
+\begin{itemize}
+  \item \textbf{Délai très court} : le socle est construit d'abord, les bonus ensuite, comme le recommande le sujet.
+  \item \textbf{Réseau indisponible à la correction} : le mode hors ligne par défaut rejoue un fichier versionné dans le dépôt.
+  \item \textbf{Limite de débit atteinte} : une seule requête couvre les cinq villes, et les erreurs 429 sont réessayées avec une attente croissante.
+  \item \textbf{Doublons lors des relectures Kafka} : la clé naturelle et \fichier{ON CONFLICT} les absorbent ; Redis compare les horodatages.
+  \item \textbf{Secret commité par erreur} : \fichier{.env} est exclu par \fichier{.gitignore} et le dépôt est contrôlé avant l'étiquette.
+  \item \textbf{Démarrage désordonné des conteneurs} : chaque service attend que ses dépendances soient saines.
+\end{itemize}
+
+% =====================================================================
+\section{Critères de réussite}
+% =====================================================================
+Le projet est réussi si un clone neuf démarre avec \fichier{docker compose up} ; si l'historique couvre au moins 30 jours et se recharge sans doublon ; si le chargement incrémental fonctionne ; si le rejeu alimente le flux sans réseau ; si un message invalide arrive dans \fichier{meteo.rejects} ; si le tableau de bord affiche ses trois vues ; si aucun \fichier{.env} ni mot de passe n'est versionné ; et si l'étiquette \fichier{v1.0} est poussée avant la date limite.
+
+\begin{attention}
+La création du dépôt GitHub privé et l'invitation de l'enseignant restent à effectuer.
+\end{attention}
+
+\end{document}

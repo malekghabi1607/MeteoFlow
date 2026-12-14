@@ -1,0 +1,92 @@
+% =====================================================================
+%  METEOFLOW — 02 · REGISTRE DES DÉCISIONS
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\makeatletter\def\input@path{{../Resources/}{../../Resources/}}\makeatother
+\usepackage{document-style}
+\input{meteoflow.tex}
+\newcommand{\TypeDocument}{Registre des décisions}
+\newcommand{\TitreEnTete}{Registre des décisions \NomProduit}
+
+\begin{document}
+\couverture
+\suivi
+
+% =====================================================================
+\section{Décisions validées}
+% =====================================================================
+Les vingt-quatre décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
+
+\begin{cdctableau}{L{1cm}|L{3.4cm}|Y}{\thd{Réf.} & \thd{Intitulé} & \thd{Décision}}
+\id{D-01} & API & Open-Meteo \cdcligne
+\id{D-02} & Nom du projet & MeteoFlow \cdcligne
+\id{D-03} & Objectif & Collecte, traitement et visualisation des données météorologiques \cdcligne
+\id{D-04} & Périmètre & Paris, Lille, Lyon, Annecy et Genève \cdcligne
+\id{D-05} & Données & Température (°C), humidité relative (\%), vitesse du vent (km/h) \cdcligne
+\id{D-06} & Collecte & Interrogation de l'API toutes les 15 minutes \cdcligne
+\id{D-07} & Historique & 30 jours minimum \cdcligne
+\id{D-08} & Interface & Historique, mesures actuelles, indicateurs et comparaison des villes \cdcligne
+\id{D-09} & Simulation & Rejeu de données historiques toutes les 2 secondes \cdcligne
+\id{D-10} & Stockage brut & Fichiers JSON Lines \cdcligne
+\id{D-11} & Responsable & \TravailIndividuel \cdcligne
+\id{D-12} & Architecture & Architecture modulaire Python avec services Docker \cdcligne
+\id{D-13} & Version de Python & Python 3.12 \cdcligne
+\id{D-14} & Modèle PostgreSQL & Trois tables : \fichier{stations} (référentiel des villes), \fichier{measurements} (mesures météorologiques), \fichier{rejects} (rejets du traitement par lots) \cdcligne
+\id{D-15} & Clé naturelle & \fichier{PRIMARY KEY (station\_id, observed\_at, source)} \cdcligne
+\id{D-16} & Topics Kafka & \fichier{meteo.measurements} et \fichier{meteo.rejects} \cdcligne
+\id{D-17} & Clé Kafka & Identifiant de la ville \cdcligne
+\id{D-18} & Partitions & Trois partitions pour le topic principal \cdcligne
+\id{D-19} & Structures Redis & Hash pour les dernières mesures et Sorted Set pour le classement \cdcligne
+\id{D-20} & Indicateurs Redis & Dernières mesures, classement des températures, moyenne et nombre de mesures \cdcligne
+\id{D-21} & Vues Streamlit & 1. Situation actuelle ; 2. Historique ; 3. Comparaison \cdcligne
+\id{D-22} & Bibliothèques & Requests, confluent-kafka, psycopg, redis, Streamlit, Pandas, Pytest \cdcligne
+\id{D-23} & Résolution & Horaire pour le batch, 15 minutes pour le flux \cdcligne
+\id{D-24} & Mode d'exécution & Simulation hors ligne par défaut, mode réel configurable \cdcligne
+\end{cdctableau}
+
+% =====================================================================
+\section{Décisions complémentaires validées}
+% =====================================================================
+Les décisions C-01 à C-08 sont validées et complètent les décisions D-01 à D-24.
+
+\subsection*{C-01 — Valeurs de la source}
+La colonne \fichier{source} de la clé D-15 prend deux valeurs : \fichier{archive} pour les mesures horaires de l'API Archive (lot) et \fichier{current} pour les mesures au pas de 15 minutes de l'API actuelle (flux). Une même ville peut ainsi avoir deux mesures au même instant, sans collision.
+
+\subsection*{C-02 — Mode d'exécution distinct de la source}
+Le producteur fonctionne en mode \fichier{replay} (hors ligne, par défaut selon D-24), \fichier{live} (réel) ou \fichier{test} (données synthétiques isolées des données réelles). Le mode accompagne chaque message Kafka mais n'entre jamais dans la clé : une mesure rejouée garde sa source d'origine.
+
+\subsection*{C-03 — Fichier de rejeu}
+Le dossier \fichier{data/replay/} accueillera les réponses originales d'Open-Meteo Archive pour 32 jours complets et les cinq villes, avec les horodatages, les unités et les métadonnées de provenance. Les 30 premiers jours alimenteront le lot et les deux derniers le rejeu, à raison d'une heure météo des cinq villes toutes les deux secondes, sans interpolation à 15 minutes. Les objectifs à vérifier lors de l'acquisition sont 3 600 mesures initiales, 240 mesures de rejeu, soit 3 840 au total, 48 cycles et environ 96 secondes hors démarrage et traitement.
+
+\subsection*{C-04 — Reprise incrémentale sans table d'état}
+Le dernier horodatage chargé se lit dans \fichier{measurements}. Les heures manquantes, y compris les heures déjà rejetées, restent candidates à la récupération. Les écritures sont idempotentes et utilisent les trois tables de D-14.
+
+\subsection*{C-05 — Règle de la dernière mesure dans Redis}
+La mesure retenue pour une ville est la plus récente ; à horodatage égal, \fichier{current} l'emporte sur \fichier{archive}. Une correction à clé identique peut remplacer la valeur précédente. Le Hash et le Sorted Set restent cohérents. Les indicateurs sont reconstructibles depuis PostgreSQL, source de vérité, et le rejeu d'une mesure existante n'incrémente pas le compteur.
+
+\subsection*{C-06 — Horodatage des rejets}
+La table \fichier{rejects} conserve le contenu et le motif des rejets du lot. Son champ \fichier{observed\_at} vaut \fichier{NULL} si l'horodatage est absent ou invalide. Les rejets du flux sont publiés dans \fichier{meteo.rejects}.
+
+\subsection*{C-07 — Fenêtre historique}
+Soit E le dernier jour UTC complet dont la disponibilité dans Open-Meteo Archive a été vérifiée pour les cinq villes. Le lot initial couvre E moins 29 jours jusqu'à E inclus. Le jeu de simulation couvre E moins 31 jours jusqu'à E inclus, avec 30 jours pour le lot et deux jours pour le rejeu. La date E est déterminée par les données disponibles.
+
+\subsection*{C-08 — Référence documentaire}
+Les sources LaTeX et les cinq PDF constituent la documentation de référence. Le README résume le projet et pointe vers les PDF par des liens relatifs.
+
+% =====================================================================
+\section{Arbitrage clôturé}
+% =====================================================================
+\subsection*{P-01 — API Historical Forecast pour l'historique}
+Remplacement refusé. Open-Meteo Archive est définitivement retenue comme source historique.
+
+% =====================================================================
+\section{Historique des propositions antérieures}
+% =====================================================================
+Les propositions T-01 à T-15 de la première version de la conception ont été examinées une à une :
+\begin{itemize}
+  \item \textbf{conservées} comme précisions compatibles : la clé Kafka par ville et les trois partitions (désormais D-17 et D-18), \fichier{ON CONFLICT … WHERE IS DISTINCT FROM}, l'empreinte des rejets, une transaction par ville, les offsets validés après l'écriture, les nouvelles tentatives HTTP, l'idempotence et la reconstruction de Redis (complétées par C-05) ;
+  \item \textbf{confirmées} par des décisions : \fichier{confluent-kafka} (D-22) et Python 3.12 (D-13) ;
+  \item \textbf{abandonnées}, car contraires aux décisions : la clé sans source (D-15), la table \fichier{batch\_state} (D-14), les topics \fichier{weather.*} (D-16) et la simulation par données synthétiques (D-09), désormais réservée aux tests ;
+\end{itemize}
+
+\end{document}

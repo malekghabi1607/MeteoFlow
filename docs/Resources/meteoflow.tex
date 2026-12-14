@@ -1,0 +1,42 @@
+% =====================================================================
+%  Informations communes aux documents MeteoFlow
+% =====================================================================
+\newcommand{\NomProduit}{MeteoFlow}
+\newcommand{\SousTitre}{Pipeline de données météo : lots, flux et restitution}
+\newcommand{\Projet}{Projet final — Bases de données relationnelles et NoSQL}
+\newcommand{\Auteur}{GHABI Malek}
+\newcommand{\TravailIndividuel}{Travail individuel — \Auteur}
+\newcommand{\Enseignant}{Massamba Gueye}
+\newcommand{\DateDoc}{14/12/2026}
+\newcommand{\VersionDoc}{1.0}
+\newcommand{\VersionProduit}{v1.0}
+\newcommand{\Statut}{Version de rendu}
+\newcommand{\Entreprise}{Master 1 IASI}
+\newcommand{\Diffusion}{projet universitaire 2026-2027}
+\newcommand{\LogoEntreprise}{logo-meteoflow.pdf}
+\newcommand{\LogoEcole}{logo-ecole.png}
+
+\renewcommand{\LignesCouverture}{%
+  \lignecouverture{Projet}{\Projet}
+  \lignecouverture{Formation}{Master 1 IASI — année 2026-2027}
+  \lignecouverture{Enseignant}{\Enseignant}
+  \lignecouverture{Rédigé par}{\TravailIndividuel}
+  \lignecouverture{Date}{\DateDoc}
+  \lignecouverture{Version du document}{\VersionDoc}
+  \lignecouverture{Version du produit}{\VersionProduit}
+  \lignecouverture{Rendu}{Mardi 15/12/2026, 23 h 59 — étiquette v1.0 sur GitHub}}
+
+\consignesfalse
+\newcommand{\suivi}{%
+  \sectionnonnumerotee{Suivi du document}
+  \begin{cdctableau}{L{1.4cm}|L{1.9cm}|L{2.6cm}|Y}{\thd{Version} & \thd{Date} & \thd{Auteur} & \thd{Modifications}}
+  \VersionDoc & \DateDoc & \Auteur & Première version. \cdcligne
+  \end{cdctableau}}
+% Figure en pleine page paysage : \figurepaysage{fichier}{légende}{label}
+\usepackage{pdflscape}
+% La page paysage est insérée après la page en cours, sans laisser de blanc avant elle.
+\usepackage{afterpage}
+\newcommand{\figurepaysage}[3]{\afterpage{\begin{landscape}\vspace*{\fill}\cdcfigure[\linewidth]{#1}{#2}{#3}\vspace*{\fill}\end{landscape}}}
+% Texte en drapeau sans débordement dans la marge droite
+\setlength{\RaggedRightRightskip}{0pt plus 6em}
+\AtBeginDocument{\setlength{\emergencystretch}{2em}}

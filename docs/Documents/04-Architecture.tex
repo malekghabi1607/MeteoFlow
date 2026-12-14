@@ -1,0 +1,120 @@
+% =====================================================================
+%  METEOFLOW — 04 · ARCHITECTURE
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\makeatletter\def\input@path{{../Resources/}{../../Resources/}}\makeatother
+\usepackage{document-style}
+\input{meteoflow.tex}
+\newcommand{\TypeDocument}{Dossier d'architecture}
+\newcommand{\TitreEnTete}{Architecture \NomProduit}
+
+\begin{document}
+\couverture
+\suivi
+\sommaire
+
+% =====================================================================
+\section{Vue d'ensemble}
+% =====================================================================
+MeteoFlow suit une architecture modulaire Python déployée en services Docker (D-12). La figure~\ref{fig:archi}, page~\pageref{fig:archi}, en donne la vue complète. On y lit trois chemins :
+\begin{itemize}
+  \item \textbf{le lot} : l'historique est demandé à l'API Archive (ou lu dans le fichier de rejeu), conservé brut dans \fichier{data/raw/}, nettoyé puis écrit dans PostgreSQL ; ses rejets vont dans la table \fichier{rejects} ;
+  \item \textbf{le flux} : le producteur publie les mesures dans Kafka, le consommateur les écrit dans PostgreSQL puis met à jour Redis ; ses rejets vont dans le topic \fichier{meteo.rejects} ;
+  \item \textbf{la restitution} : Streamlit lit Redis pour la situation actuelle, PostgreSQL pour l'historique et la comparaison.
+\end{itemize}
+En trait plein figure le chemin des données valides, en pointillés rouges celui des rejets. Tous les services, sauf l'API Open-Meteo, démarrent avec \fichier{docker compose up}.
+
+% =====================================================================
+\section{Composants}
+% =====================================================================
+\subsection{Programmes Python}
+Quatre programmes partagent une même image Python 3.12 (D-13), construite depuis le \fichier{Dockerfile} :
+\begin{itemize}
+  \item \fichier{batch} charge l'historique puis s'arrête ; le consommateur attend sa fin pour démarrer ;
+  \item \fichier{producer} publie les mesures, en mode \fichier{replay} par défaut (D-24), \fichier{live} ou \fichier{test} ;
+  \item \fichier{consumer} écrit dans PostgreSQL et Redis et publie les rejets du flux ;
+  \item \fichier{dashboard} sert le tableau de bord Streamlit et ses trois vues.
+\end{itemize}
+
+\subsection{Services d'infrastructure}
+PostgreSQL conserve les données de référence : ses trois tables sont créées au premier démarrage par \fichier{sql/init.sql}. Redis garde les dernières mesures et les indicateurs, reconstructibles depuis PostgreSQL. Kafka fonctionne en mode KRaft, sans ZooKeeper.
+
+\subsection{Récapitulatif des services}
+\begin{cdctableau}{L{2cm}|L{3.2cm}|Y|L{2.4cm}}{\thd{Service} & \thd{Image} & \thd{Démarre après} & \thd{Redémarrage}}
+\fichier{postgres} & \fichier{postgres:16-alpine} & — & — \cdcligne
+\fichier{redis} & \fichier{redis:7-alpine} & — & — \cdcligne
+\fichier{kafka} & \fichier{apache/kafka:3.9.0} & — & — \cdcligne
+\fichier{batch} & \fichier{meteoflow} & \fichier{postgres} sain & Non \cdcligne
+\fichier{producer} & \fichier{meteoflow} & \fichier{kafka} sain & Automatique \cdcligne
+\fichier{consumer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres}, \fichier{redis} sains ; \fichier{batch} terminé & Automatique \cdcligne
+\fichier{dashboard} & \fichier{meteoflow} & \fichier{postgres}, \fichier{redis} sains & Automatique \cdcligne
+\end{cdctableau}
+
+Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_isready} pour PostgreSQL, \fichier{redis-cli ping} pour Redis et \fichier{kafka-broker-api-versions.sh} pour Kafka. Un service ne démarre que lorsque ses dépendances sont saines. Le redémarrage automatique (\fichier{unless-stopped}) relance le consommateur après une panne.
+
+\figurepaysage{architecture.pdf}{Architecture de MeteoFlow : lots, flux et rejets}{fig:archi}
+
+% =====================================================================
+\section{Réseau, ports et volumes}
+% =====================================================================
+Seuls deux ports sont publiés sur la machine hôte ; PostgreSQL et Redis restent accessibles uniquement dans le réseau Docker.
+\begin{code}
+ports
+  8501                tableau de bord Streamlit (DASHBOARD_PORT)
+  127.0.0.1:29092     Kafka, pour le débogage depuis l'hôte
+
+volumes
+  pg_data             données PostgreSQL (supprimées par docker compose down -v)
+  raw_data            couche brute data/raw, montée dans le service batch
+
+dossier versionné
+  data/replay/        fichier de rejeu (données réelles), lu par batch et producer
+\end{code}
+
+% =====================================================================
+\section{Paramètres Kafka}
+% =====================================================================
+\begin{code}
+topics
+  meteo.measurements   3 partitions (D-18), clé = identifiant de la ville (D-17)
+  meteo.rejects        1 partition
+  auto.create.topics.enable = false   (topics créés au démarrage des programmes)
+
+producteur
+  acks = all
+  enable.idempotence = true
+
+consommateur
+  group.id = meteo-consumer
+  enable.auto.commit = false          (validation manuelle, après l'écriture)
+  auto.offset.reset = earliest
+\end{code}
+La clé par ville place toutes les mesures d'une ville dans la même partition, où Kafka préserve leur ordre de publication. Les traitements utilisent l'horodatage météo pour gérer les mesures tardives. Le contenu des messages (version du schéma, source, mode) est décrit dans le document 05.
+
+% =====================================================================
+\section{Séquence d'un lot de messages}
+% =====================================================================
+La figure~\ref{fig:sequence} détaille les échanges entre les composants pendant le traitement d'un lot de messages. L'ordre des étapes 7 à 10 est essentiel : l'offset n'est validé qu'après l'écriture dans PostgreSQL et la mise à jour de Redis.
+
+\figurepaysage{sequence-flux.pdf}{Diagramme de séquence du traitement d'un lot de messages}{fig:sequence}
+
+% =====================================================================
+\section{Arborescence du dépôt}
+% =====================================================================
+\begin{code}
+projet-final-bdd-iasi/
+├── pipeline/             code Python (modules du document 03)
+├── sql/init.sql          schéma PostgreSQL
+├── tests/                tests pytest et données synthétiques
+├── data/raw/             couche brute (non versionnée)
+├── data/replay/          fichier de rejeu, données réelles (versionné)
+├── docs/                 documents du projet
+├── docker-compose.yml    7 services
+├── Dockerfile            image Python 3.12 commune
+├── requirements.txt      dépendances (D-22)
+├── .env.example          variables documentées
+├── .gitignore            exclut .env et data/raw
+└── README.md
+\end{code}
+
+\end{document}
