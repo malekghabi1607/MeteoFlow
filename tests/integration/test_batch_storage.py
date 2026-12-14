@@ -47,3 +47,19 @@ def test_failed_city_rolls_back_and_next_city_continues():
             assert missing_hours(db, "lille", [stamp, second]) == []
         finally:
             db.rollback()
+
+
+def test_invalid_batch_measurement_recorded_with_raw_payload_and_reason():
+    stamp = datetime(1803, 1, 1, tzinfo=UTC)
+    payload = {"station_id": "paris", "observed_at": stamp.isoformat(), "source": "archive",
+               "temperature_c": 12, "humidity_pct": 250, "wind_speed_kmh": 10}
+    with connect(Settings.from_env()) as db:
+        try:
+            db.execute("SELECT 1")
+            assert store_station(db, [], [("paris", stamp, "out_of_range:humidity_pct", payload)]) == (0, 0, 0)
+            row = db.execute("SELECT station_id, observed_at, reason, payload FROM rejects "
+                             "WHERE observed_at = %s", (stamp,)).fetchone()
+            assert row == ("paris", stamp, "out_of_range:humidity_pct", payload)
+            assert missing_hours(db, "paris", [stamp]) == [stamp]
+        finally:
+            db.rollback()
