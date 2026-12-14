@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 
 MODES = frozenset({"replay", "live", "test"})
+MAIN_PROJECT = "meteoflow"
 
 
 def _number(name, default, *, minimum, maximum=None, convert=int):
@@ -68,6 +69,14 @@ class Settings:
     stream_backoff_seconds: float = 1
     stream_max_backoff_seconds: float = 30
     kafka_delivery_timeout_seconds: float = 30
+    redis_key_prefix: str = "meteo"
+    redis_timeout_seconds: float = 5
+    redis_max_attempts: int = 5
+    project_name: str = MAIN_PROJECT
+
+    @property
+    def is_main_project(self) -> bool:
+        return self.project_name == MAIN_PROJECT
 
     @classmethod
     def from_env(cls):
@@ -83,6 +92,9 @@ class Settings:
             raise ValueError("Les topics de mesures et de rejets doivent être distincts")
         backoff = _number("HTTP_BACKOFF_SECONDS", 1, minimum=0, convert=float)
         stream_backoff = _number("STREAM_BACKOFF_SECONDS", 1, minimum=0, convert=float)
+        prefix = _text("REDIS_KEY_PREFIX", "meteo")
+        if not prefix.replace("-", "").replace("_", "").replace(":", "").isalnum():
+            raise ValueError("REDIS_KEY_PREFIX: lettres, chiffres, -, _ et : uniquement")
         return cls(
             app_mode=mode,
             postgres_host=_text("POSTGRES_HOST", "postgres"),
@@ -116,4 +128,8 @@ class Settings:
                                                convert=float),
             kafka_delivery_timeout_seconds=_number("KAFKA_DELIVERY_TIMEOUT_SECONDS", 30, minimum=1, maximum=300,
                                                    convert=float),
+            redis_key_prefix=prefix,
+            redis_timeout_seconds=_number("REDIS_TIMEOUT_SECONDS", 5, minimum=0.1, maximum=60, convert=float),
+            redis_max_attempts=_number("REDIS_MAX_ATTEMPTS", 5, minimum=1, maximum=20),
+            project_name=_text("METEOFLOW_PROJECT", MAIN_PROJECT),
         )

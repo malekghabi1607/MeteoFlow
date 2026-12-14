@@ -14,6 +14,7 @@ from src.common.validation import InvalidMeasurement, parse_event
 from src.storage.kafka import DeliveryError, Publisher, create_consumer, create_producer
 from src.storage.postgres import connect, upsert_measurement
 from src.streaming.common import install_stop_handlers, raw_content, reject_record
+from src.streaming.indicators import ProjectionError, RedisProjector, summary
 
 
 LOGGER = logging.getLogger("src.streaming.consumer")
@@ -61,16 +62,24 @@ class PostgresWriter:
 
 
 class StreamConsumer:
-    def __init__(self, settings: Settings, consumer, writer, publisher: Publisher, stop, *, now=None):
+    def __init__(self, settings: Settings, consumer, writer, publisher: Publisher, stop, projector, *, now=None):
         self.settings = settings
         self.consumer = consumer
         self.writer = writer
+        self.projector = projector
         self.publisher = publisher
         self.stop = stop
         self.now = now or (lambda: datetime.now(UTC))
         self.stats = Counter()
 
+    def initialize(self) -> None:
+        """Reconstruit Redis depuis PostgreSQL avant toute lecture Kafka."""
+        projection = self.retry("initialisation Redis", self.projector.rebuild, (ProjectionError,),
+                                attempts=self.settings.redis_max_attempts)
+        LOGGER.info("Redis initialisé depuis PostgreSQL : %s", summary(projection))
+
     def run(self) -> None:
+        self.initialize()
         self.consumer.subscribe([self.settings.kafka_measurements_topic])
         LOGGER.info("Abonné à %s, groupe %s", self.settings.kafka_measurements_topic,
                     self.settings.kafka_consumer_group)
@@ -97,8 +106,12 @@ class StreamConsumer:
         position = f"{message.topic()}[{message.partition()}]@{message.offset()}"
         try:
             event = self.decode(message)
+            if event.mode == "test" and self.settings.is_main_project:
+                raise InvalidMeasurement("test_mode_forbidden")
             outcome = self.retry("écriture PostgreSQL", lambda: self.writer.write(event.measurement),
                                  (TransientError,))
+            self.retry("actualisation Redis", lambda: self.projector.refresh(event.measurement.station_id),
+                       (ProjectionError,), attempts=self.settings.redis_max_attempts)
         except InvalidMeasurement as error:
             outcome = "rejected"
             self.reject(message, str(error))
@@ -145,8 +158,8 @@ class StreamConsumer:
         if failed:
             raise KafkaException(failed[0].error)
 
-    def retry(self, label: str, action, errors):
-        attempts = self.settings.stream_max_attempts
+    def retry(self, label: str, action, errors, *, attempts=None):
+        attempts = attempts or self.settings.stream_max_attempts
         for attempt in range(1, attempts + 1):
             try:
                 return action()
@@ -170,7 +183,8 @@ def main() -> int:
     publisher = Publisher(create_producer(settings, "meteoflow-consumer-rejects"),
                           settings.kafka_delivery_timeout_seconds + 5)
     writer = PostgresWriter(settings)
-    service = StreamConsumer(settings, consumer, writer, publisher, stop)
+    projector = RedisProjector(settings)
+    service = StreamConsumer(settings, consumer, writer, publisher, stop, projector)
     code = 0
     try:
         service.run()
@@ -183,6 +197,7 @@ def main() -> int:
         consumer.close()
         remaining = publisher.close()
         writer.close()
+        projector.close()
         LOGGER.info("Consommateur arrêté (code %d) ; bilan : %s ; rejets non confirmés : %d",
                     code, dict(service.stats), remaining)
     return code

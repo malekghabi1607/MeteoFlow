@@ -31,6 +31,52 @@ def upsert_measurement(connection, measurement) -> str:
     return "inserted" if row[0] else "updated"
 
 
+# Une seule requête : toutes les valeurs proviennent du même instantané PostgreSQL.
+# Dernière mesure : horodatage décroissant, puis current (rang 2) avant archive (rang 1).
+PROJECTION = """
+WITH latest AS (
+    SELECT DISTINCT ON (station_id)
+        station_id, observed_at, source, temperature_c, humidity_pct, wind_speed_kmh
+    FROM measurements
+    ORDER BY station_id, observed_at DESC, CASE source WHEN 'current' THEN 2 ELSE 1 END DESC
+), counts AS (
+    SELECT station_id, count(*) AS measurement_count FROM measurements GROUP BY station_id
+)
+SELECT s.station_id, s.name, l.observed_at, l.source, l.temperature_c, l.humidity_pct, l.wind_speed_kmh,
+       COALESCE(c.measurement_count, 0),
+       (SELECT count(*) FROM measurements),
+       (SELECT round(avg(temperature_c), 2) FROM latest WHERE temperature_c IS NOT NULL),
+       (SELECT count(temperature_c) FROM latest),
+       (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint
+FROM stations s
+LEFT JOIN latest l USING (station_id)
+LEFT JOIN counts c USING (station_id)
+WHERE %(all)s OR s.station_id = ANY(%(ids)s)
+ORDER BY s.station_id
+"""
+
+# Clé du verrou consultatif qui sérialise toutes les écritures de la projection Redis.
+PROJECTION_LOCK = 7_446_011
+
+
+def read_projection(connection, station_ids=None) -> dict:
+    """Lit la projection Redis depuis PostgreSQL ; None = toutes les stations."""
+    rows = connection.execute(PROJECTION, {"all": station_ids is None, "ids": list(station_ids or [])}).fetchall()
+    if not rows:
+        raise ValueError("Station inconnue pour la projection")
+    first = rows[0]
+    return {
+        "stations": [{
+            "station_id": r[0], "name": r[1], "observed_at": r[2], "source": r[3],
+            "temperature_c": r[4], "humidity_pct": r[5], "wind_speed_kmh": r[6], "measurement_count": r[7],
+        } for r in rows],
+        "total_count": first[8],
+        "average_latest_temperature_c": first[9],
+        "temperature_station_count": first[10],
+        "version": first[11],
+    }
+
+
 def connect(settings: Settings):
     return psycopg.connect(
         host=settings.postgres_host,
