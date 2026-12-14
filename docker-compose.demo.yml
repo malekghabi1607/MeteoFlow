@@ -1,0 +1,50 @@
+# Surcharge de la démonstration hors ligne (D-67, D-68), réservée au projet meteoflow-demo :
+#   docker compose -p meteoflow-demo -f docker-compose.yml -f docker-compose.demo.yml up -d --pull never --no-build
+#
+# Tous les services MeteoFlow, tableau de bord compris, n'ont qu'un réseau interne : aucun accès Internet.
+# Docker Desktop ne publie pas de port sur un réseau interne ; le service access, un relais TCP qui ne
+# transmet que vers dashboard:8501, porte donc seul le port local 127.0.0.1:${DASHBOARD_PORT:-8501}.
+# Il supprime sa route par défaut au démarrage : lui non plus n'atteint pas Internet.
+services:
+  batch:
+    environment:
+      APP_MODE: replay
+  producer:
+    environment:
+      APP_MODE: replay
+  consumer:
+    environment:
+      APP_MODE: replay
+  dashboard:
+    ports: !reset []
+    environment:
+      APP_MODE: replay
+
+  access:
+    image: meteoflow-python
+    command: ["python", "-m", "src.demo.relay"]
+    # Démarre en root avec NET_ADMIN pour supprimer sa route par défaut, puis abandonne ces privilèges.
+    user: root
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID]
+    environment:
+      RELAY_ISOLATE: "1"
+    restart: unless-stopped
+    networks: [default, access]
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+    depends_on:
+      dashboard:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+networks:
+  default:
+    internal: true
+  access:
+    name: ${COMPOSE_PROJECT_NAME}_access
