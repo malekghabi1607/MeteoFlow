@@ -8,6 +8,9 @@ from .models import Measurement, MeasurementEvent
 
 STATION_IDS = frozenset({"paris", "lille", "lyon", "annecy", "geneve"})
 LIMITS = {"temperature_c": (-90, 60), "humidity_pct": (0, 100), "wind_speed_kmh": (0, 400)}
+EVENT_FIELDS = frozenset({
+    "schema_version", "station_id", "observed_at", "source", "mode", "produced_at", *LIMITS,
+})
 
 
 class InvalidMeasurement(ValueError):
@@ -56,10 +59,19 @@ def validate_measurement(payload: Mapping, *, now: datetime | None = None) -> Me
 
 
 def parse_event(data: str | bytes, *, key: str | None = None) -> MeasurementEvent:
+    if data is None:
+        raise InvalidMeasurement("missing_value")
+    if isinstance(data, bytes):
+        try:
+            data = data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise InvalidMeasurement("invalid_utf8") from None
     try:
         payload = json.loads(data)
     except (ValueError, UnicodeError):
         raise InvalidMeasurement("invalid_json") from None
+    if isinstance(payload, Mapping) and (extra := sorted(set(payload) - EVENT_FIELDS)):
+        raise InvalidMeasurement(f"unexpected_field:{extra[0]}")
     measurement = validate_measurement(payload)
     if type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
         raise InvalidMeasurement("unsupported_schema_version")

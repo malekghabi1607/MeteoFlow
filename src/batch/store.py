@@ -3,19 +3,7 @@ from hashlib import sha256
 
 from psycopg.types.json import Jsonb
 
-
-UPSERT = """
-INSERT INTO measurements AS existing
-    (station_id, observed_at, source, temperature_c, humidity_pct, wind_speed_kmh)
-VALUES (%s, %s, %s, %s, %s, %s)
-ON CONFLICT (station_id, observed_at, source) DO UPDATE SET
-    temperature_c = excluded.temperature_c,
-    humidity_pct = excluded.humidity_pct,
-    wind_speed_kmh = excluded.wind_speed_kmh,
-    ingested_at = now()
-WHERE (existing.temperature_c, existing.humidity_pct, existing.wind_speed_kmh)
-    IS DISTINCT FROM (excluded.temperature_c, excluded.humidity_pct, excluded.wind_speed_kmh)
-"""
+from src.storage.postgres import UPSERT
 
 
 def missing_hours(connection, station_id, expected):

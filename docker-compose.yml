@@ -84,8 +84,8 @@ services:
         condition: service_completed_successfully
 
   batch:
-    profiles: [batch]
-    image: meteoflow-python:stage05
+    profiles: [batch, stream]
+    image: meteoflow-python:stage06
     build: .
     env_file: .env
     command: ["python", "-m", "src.batch"]
@@ -96,9 +96,38 @@ services:
       postgres:
         condition: service_healthy
 
+  producer:
+    profiles: [stream]
+    image: meteoflow-python:stage06
+    build: .
+    env_file: .env
+    command: ["python", "-m", "src.streaming.producer"]
+    restart: on-failure:3
+    volumes:
+      - raw_data:/app/data/raw
+      - ./data/replay:/app/data/replay:ro
+    depends_on: &stream-dependencies
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      batch:
+        condition: service_completed_successfully
+
+  consumer:
+    profiles: [stream]
+    image: meteoflow-python:stage06
+    build: .
+    env_file: .env
+    command: ["python", "-m", "src.streaming.consumer"]
+    restart: unless-stopped
+    depends_on: *stream-dependencies
+
 networks:
   default:
-    name: meteoflow_network
+    name: ${COMPOSE_PROJECT_NAME}_network
 
 volumes:
   postgres_data:

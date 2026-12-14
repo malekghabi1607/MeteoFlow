@@ -64,6 +64,10 @@ class Settings:
     http_max_attempts: int
     http_backoff_seconds: float
     http_max_backoff_seconds: float
+    stream_max_attempts: int = 5
+    stream_backoff_seconds: float = 1
+    stream_max_backoff_seconds: float = 30
+    kafka_delivery_timeout_seconds: float = 30
 
     @classmethod
     def from_env(cls):
@@ -78,6 +82,7 @@ class Settings:
         if measurements == rejects:
             raise ValueError("Les topics de mesures et de rejets doivent être distincts")
         backoff = _number("HTTP_BACKOFF_SECONDS", 1, minimum=0, convert=float)
+        stream_backoff = _number("STREAM_BACKOFF_SECONDS", 1, minimum=0, convert=float)
         return cls(
             app_mode=mode,
             postgres_host=_text("POSTGRES_HOST", "postgres"),
@@ -105,4 +110,10 @@ class Settings:
             http_max_attempts=_number("HTTP_MAX_ATTEMPTS", 3, minimum=1, maximum=10),
             http_backoff_seconds=backoff,
             http_max_backoff_seconds=_number("HTTP_MAX_BACKOFF_SECONDS", 60, minimum=backoff, convert=float),
+            stream_max_attempts=_number("STREAM_MAX_ATTEMPTS", 5, minimum=1, maximum=20),
+            stream_backoff_seconds=stream_backoff,
+            stream_max_backoff_seconds=_number("STREAM_MAX_BACKOFF_SECONDS", 30, minimum=stream_backoff,
+                                               convert=float),
+            kafka_delivery_timeout_seconds=_number("KAFKA_DELIVERY_TIMEOUT_SECONDS", 30, minimum=1, maximum=300,
+                                                   convert=float),
         )
