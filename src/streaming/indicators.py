@@ -36,9 +36,24 @@ class RedisProjector:
         self.now = now
         self.connection = None
         self.redis = None
+        self.forced_rebuilds = 0
 
     def refresh(self, station_id: str) -> int:
         return self._project("update", [station_id])
+
+    def refresh_with_retry(self, station_id: str, *, sleep) -> int:
+        """Actualisation après une écriture hors Kafka (batch) : réessais bornés, puis ProjectionError."""
+        attempts = self.settings.redis_max_attempts
+        for attempt in range(1, attempts + 1):
+            try:
+                return self.refresh(station_id)
+            except ProjectionError as error:
+                if attempt == attempts:
+                    raise
+                LOGGER.warning("Projection Redis %s : tentative %d/%d échouée (%s)", station_id, attempt,
+                               attempts, error)
+                sleep(min(self.settings.stream_max_backoff_seconds,
+                          self.settings.stream_backoff_seconds * 2 ** (attempt - 1)))
 
     def rebuild(self) -> dict:
         projection = self._project("rebuild", None)
@@ -59,8 +74,14 @@ class RedisProjector:
                     replaced = apply_projection(self.redis, self.settings.redis_key_prefix, projection,
                                                 mode=mode, now=self.now())
                 except StaleProjection as error:
-                    LOGGER.info("Projection ignorée, Redis contient déjà une version plus récente (%s)", error)
-                    replaced = 0
+                    # Sous le verrou, les versions d'un même cluster ne peuvent que croître : un refus signale
+                    # une restauration ou un remplacement de PostgreSQL. Reconstruction forcée des seules clés
+                    # MeteoFlow, toujours sous le même verrou.
+                    LOGGER.warning("PostgreSQL restauré ou remplacé (%s) : reconstruction forcée de Redis", error)
+                    projection = read_projection(self.connection, None)
+                    replaced = apply_projection(self.redis, self.settings.redis_key_prefix, projection,
+                                                mode="rebuild", now=self.now())
+                    self.forced_rebuilds += 1
             finally:
                 self.connection.execute("SELECT pg_advisory_unlock(%s)", (PROJECTION_LOCK,))
         except psycopg.Error as error:

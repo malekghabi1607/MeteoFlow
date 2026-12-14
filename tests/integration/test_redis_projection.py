@@ -170,3 +170,67 @@ def test_sql_selection_current_priority_and_exact_counts(settings):
             assert data["total_count"] == db.execute("SELECT count(*) FROM measurements").fetchone()[0]
         finally:
             db.rollback()
+
+
+def sql_count(settings, station_id=None):
+    with connect(settings) as db:
+        if station_id is None:
+            return db.execute("SELECT count(*) FROM measurements").fetchone()[0]
+        return db.execute("SELECT count(*) FROM measurements WHERE station_id = %s", (station_id,)).fetchone()[0]
+
+
+def test_restored_or_replaced_postgres_forces_safe_rebuild(settings, redis):
+    projector = RedisProjector(settings)
+    try:
+        projector.rebuild()
+        meta = keys(settings.redis_key_prefix)["meta"]
+        current_version = int(redis.hget(meta, "version"))
+        other = f"other:{uuid4()}"
+        redis.set(other, "kept")
+        # Restauration : Redis mémorise une position WAL supérieure à celle du PostgreSQL actuel.
+        redis.hset(meta, "version", current_version * 1000)
+        redis.hset(keys(settings.redis_key_prefix)["global"], "measurement_count", 1)
+        projector.refresh("paris")
+        assert projector.forced_rebuilds == 1
+        assert int(redis.hget(meta, "version")) < current_version * 1000
+        assert int(redis.hget(keys(settings.redis_key_prefix)["global"], "measurement_count")) == sql_count(settings)
+        # Remplacement : identité de cluster différente, même si la version paraît compatible.
+        redis.hset(meta, "pg_identity", "autre-cluster")
+        projector.refresh("lyon")
+        assert projector.forced_rebuilds == 2
+        assert redis.hget(meta, "pg_identity") not in (None, "", "autre-cluster")
+        assert redis.get(other) == "kept"
+        redis.delete(other)
+    finally:
+        projector.close()
+
+
+def test_batch_writes_refresh_redis_without_kafka(settings, redis):
+    from src.batch.__main__ import process
+
+    stamps = [datetime(1805, 3, 1, hour, tzinfo=UTC) for hour in range(2)]
+    projector = RedisProjector(settings)
+    broken = RedisProjector(replace(settings, redis_url="redis://redis-unreachable.invalid:6379/0",
+                                    redis_max_attempts=2, stream_backoff_seconds=0))
+    try:
+        projector.rebuild()
+        before = sql_count(settings, "lille")
+
+        def fetch(station_id):
+            return {t: Measurement(station_id, t, 4.0, 70, 9.0, "archive") for t in stamps}, []
+
+        with connect(settings) as db:
+            db.autocommit = True
+            assert process(db, ["lille"], stamps, fetch,
+                           lambda s: projector.refresh_with_retry(s, sleep=lambda _: None)) == 0
+            stats = keys(settings.redis_key_prefix, "lille")["stats"]
+            assert int(redis.hget(stats, "measurement_count")) == before + 2 == sql_count(settings, "lille")
+            assert int(redis.hget(keys(settings.redis_key_prefix)["global"], "measurement_count")) == sql_count(settings)
+            # Redis indisponible : écritures conservées, échec signalé par le code de retour.
+            assert process(db, ["geneve"], stamps, fetch,
+                           lambda s: broken.refresh_with_retry(s, sleep=lambda _: None)) == 1
+    finally:
+        projector.close()
+        broken.close()
+        with connect(settings) as db:
+            db.execute("DELETE FROM measurements WHERE observed_at = ANY(%s)", (stamps,))

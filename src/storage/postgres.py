@@ -47,7 +47,8 @@ SELECT s.station_id, s.name, l.observed_at, l.source, l.temperature_c, l.humidit
        (SELECT count(*) FROM measurements),
        (SELECT round(avg(temperature_c), 2) FROM latest WHERE temperature_c IS NOT NULL),
        (SELECT count(temperature_c) FROM latest),
-       (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint
+       (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint,
+       (SELECT system_identifier::text FROM pg_control_system())
 FROM stations s
 LEFT JOIN latest l USING (station_id)
 LEFT JOIN counts c USING (station_id)
@@ -74,6 +75,7 @@ def read_projection(connection, station_ids=None) -> dict:
         "average_latest_temperature_c": first[9],
         "temperature_station_count": first[10],
         "version": first[11],
+        "identity": first[12],
     }
 
 
