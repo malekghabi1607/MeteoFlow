@@ -89,6 +89,7 @@ CREATE TABLE rejects (
 - [Architecture](docs/PDF/04-Architecture.pdf)
 - [Modèle de données](docs/PDF/05-Modele-Donnees.pdf)
 - [Guide de démonstration hors ligne](docs/DEMONSTRATION.md)
+- [Rapport de validation technique et matrice de conformité au sujet](docs/VALIDATION.md)
 - [Documentation Open-Meteo](https://open-meteo.com/en/docs), [API historique](https://open-meteo.com/en/docs/historical-weather-api) et [conditions de l’offre](https://open-meteo.com/en/pricing)
 
 Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentation de référence. Le sujet officiel (`sujet_projet_final V3.pdf`) et le guide `Guide_Projet_Final_M1_IASI.pdf`, documents de l'enseignant, ne sont pas versionnés. La conformité au sujet est vérifiée dans le [rapport de validation](docs/VALIDATION.md).
@@ -104,6 +105,7 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 - Étape 07 — indicateurs Redis projetés depuis PostgreSQL, mode test isolé.
 - Étape 08 — tableau de bord Streamlit à trois pages, en lecture seule.
 - Étape 09 — démonstration hors ligne isolée, scripts PowerShell et vérification automatique.
+- Étape 10 — audit technique final depuis un nouveau clone : 102 tests réussis, matrice de conformité et anomalies corrigées dans le [rapport de validation](docs/VALIDATION.md).
 
 [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
 
