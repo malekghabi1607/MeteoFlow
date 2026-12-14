@@ -133,6 +133,39 @@ services:
       batch:
         condition: service_completed_successfully
 
+  dashboard:
+    <<: *python-app
+    command:
+      - streamlit
+      - run
+      - src/dashboard/app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+      - --theme.base=light
+      - --theme.primaryColor=#1f6fb2
+      - --theme.backgroundColor=#ffffff
+      - --theme.secondaryBackgroundColor=#eef4fb
+      - --theme.textColor=#14324d
+    environment:
+      METEOFLOW_PROJECT: ${COMPOSE_PROJECT_NAME}
+      HOME: /tmp
+    ports:
+      - "127.0.0.1:${DASHBOARD_PORT:-8501}:8501"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
 networks:
   default:
     name: ${COMPOSE_PROJECT_NAME}_network
