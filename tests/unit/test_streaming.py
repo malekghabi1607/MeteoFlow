@@ -21,7 +21,9 @@ from src.common.validation import InvalidMeasurement, STATION_IDS, parse_event
 from src.storage.kafka import DeliveryError, Publisher
 from src.streaming.common import install_stop_handlers
 from src.streaming.consumer import Interrupted, PersistentFailure, StreamConsumer, TransientError
-from src.streaming.producer import ReplayError, event_message, live_cycle, load_replay, run_replay
+from src.streaming.indicators import ProjectionError
+from src.streaming.producer import (ReplayError, event_message, live_cycle, load_replay, main as producer_main,
+                                    run_replay, run_sequence, synthetic_anomalies, synthetic_groups)
 
 
 REPLAY = Path("data/replay")
@@ -101,6 +103,28 @@ class FakeWriter:
         return "inserted"
 
 
+class FakeProjector:
+    def __init__(self, log, failures=0):
+        self.log, self.failures = log, failures
+
+    def rebuild(self):
+        if self.failures:
+            self.failures -= 1
+            self.log.append(("rebuild-failed",))
+            raise ProjectionError("Redis : ConnectionError")
+        self.log.append(("rebuild",))
+        return {"stations": [], "total_count": 0, "temperature_station_count": 0,
+                "average_latest_temperature_c": None, "version": 1}
+
+    def refresh(self, station_id):
+        if self.failures:
+            self.failures -= 1
+            self.log.append(("redis-failed",))
+            raise ProjectionError("Redis : ConnectionError")
+        self.log.append(("redis", station_id))
+        return 1
+
+
 class RecordingPublisher:
     def __init__(self, log, fail=False):
         self.log, self.fail, self.messages = log, fail, []
@@ -120,11 +144,12 @@ def valid_event(station="paris", mode="replay"):
     return MeasurementEvent(measurement, mode, STAMP + timedelta(days=2)).to_json().encode()
 
 
-def make_consumer(settings, log, messages=(), *, writer_failures=0, publisher_fails=False, commit_failures=0):
+def make_consumer(settings, log, messages=(), *, writer_failures=0, publisher_fails=False, commit_failures=0,
+                  redis_failures=0):
     consumer = FakeConsumer(log, messages, commit_failures)
     publisher = RecordingPublisher(log, publisher_fails)
     service = StreamConsumer(settings, consumer, FakeWriter(log, writer_failures), publisher,
-                             threading.Event(), now=lambda: STAMP)
+                             threading.Event(), FakeProjector(log, redis_failures), now=lambda: STAMP)
     return service, consumer, publisher
 
 
@@ -261,14 +286,14 @@ def test_offset_committed_only_after_sql_transaction(settings):
     log = []
     service, _, _ = make_consumer(settings, log)
     assert service.handle(FakeMessage(valid_event(), offset=41)) == "inserted"
-    assert log == [("write", "paris"), ("commit", 1, 42)]
+    assert log == [("write", "paris"), ("redis", "paris"), ("commit", 1, 42)]
 
 
 def test_transient_sql_failure_is_retried_before_commit(settings):
     log = []
     service, _, _ = make_consumer(settings, log, writer_failures=2)
     service.handle(FakeMessage(valid_event()))
-    assert log == [("write-failed",), ("write-failed",), ("write", "paris"), ("commit", 1, 8)]
+    assert log == [("write-failed",), ("write-failed",), ("write", "paris"), ("redis", "paris"), ("commit", 1, 8)]
 
 
 def test_persistent_sql_failure_stops_without_commit_or_next_message(settings):
@@ -277,7 +302,7 @@ def test_persistent_sql_failure_stops_without_commit_or_next_message(settings):
     service, consumer, _ = make_consumer(settings, log, messages, writer_failures=99)
     with pytest.raises(PersistentFailure, match="écriture PostgreSQL"):
         service.run()
-    assert log == [("write-failed",)] * 3 and consumer.polls == 1
+    assert log == [("rebuild",)] + [("write-failed",)] * 3 and consumer.polls == 1
 
 
 def test_restart_rereads_uncommitted_message(settings):
@@ -287,10 +312,10 @@ def test_restart_rereads_uncommitted_message(settings):
     service, _, _ = make_consumer(settings, log, commit_failures=99)
     with pytest.raises(PersistentFailure, match="commit Kafka"):
         service.handle(message)
-    assert log == [("write", "paris")]
+    assert log == [("write", "paris"), ("redis", "paris")]
     restarted, _, _ = make_consumer(settings, log)
     restarted.handle(message)
-    assert log == [("write", "paris"), ("write", "paris"), ("commit", 1, 6)]
+    assert log == [("write", "paris"), ("redis", "paris")] * 2 + [("commit", 1, 6)]
 
 
 def test_invalid_message_rejected_and_confirmed_before_commit(settings):
@@ -339,8 +364,79 @@ def test_stop_signal_ends_loop_and_retries(settings):
     service, consumer, _ = make_consumer(settings, log, [FakeMessage(valid_event())], writer_failures=99)
     service.stop = stop
     service.run()
-    assert consumer.polls == 0 and log == []
+    assert consumer.polls == 0 and log == [("rebuild",)]
     service.settings = replace(settings, stream_backoff_seconds=1)
     with pytest.raises(Interrupted):
         service.handle(FakeMessage(valid_event()))
-    assert log == [("write-failed",)]
+    assert log == [("rebuild",), ("write-failed",)]
+
+
+# ------------------------------------------------------------------- Redis
+def test_redis_failure_after_sql_blocks_commit(settings):
+    log = []
+    service, _, _ = make_consumer(settings, log, redis_failures=99)
+    with pytest.raises(PersistentFailure, match="actualisation Redis"):
+        service.handle(FakeMessage(valid_event()))
+    assert log == [("write", "paris")] + [("redis-failed",)] * 5
+
+
+def test_redis_recovers_then_commit(settings):
+    log = []
+    service, _, _ = make_consumer(settings, log, redis_failures=2)
+    service.handle(FakeMessage(valid_event(), offset=9))
+    assert log == [("write", "paris"), ("redis-failed",), ("redis-failed",), ("redis", "paris"), ("commit", 1, 10)]
+
+
+def test_redis_initialized_before_kafka_and_failure_stops(settings):
+    log = []
+    service, consumer, _ = make_consumer(settings, log, [FakeMessage(valid_event())], redis_failures=99)
+    with pytest.raises(PersistentFailure, match="initialisation Redis"):
+        service.run()
+    assert log == [("rebuild-failed",)] * 5 and consumer.polls == 0
+
+
+# ---------------------------------------------------------------- mode test
+def test_test_messages_refused_on_main_project(settings):
+    log = []
+    main, _, publisher = make_consumer(replace(settings, project_name="meteoflow"), log)
+    assert main.handle(FakeMessage(valid_event(mode="test"))) == "rejected"
+    assert json.loads(publisher.messages[0][2])["reason"] == "test_mode_forbidden"
+    assert ("write", "paris") not in log
+    isolated, _, _ = make_consumer(replace(settings, project_name="meteoflow-s07"), log)
+    assert isolated.handle(FakeMessage(valid_event(mode="test"))) == "inserted"
+
+
+def test_producer_refuses_test_mode_on_main_project(monkeypatch):
+    monkeypatch.setenv("POSTGRES_PASSWORD", "fictitious-test-value")
+    monkeypatch.setenv("APP_MODE", "test")
+    monkeypatch.setenv("METEOFLOW_PROJECT", "meteoflow")
+    with pytest.raises(SystemExit) as error:
+        producer_main([])
+    assert error.value.code == 2
+
+
+def test_synthetic_data_is_isolated_and_anomalies_are_invalid():
+    groups = synthetic_groups()
+    assert groups == synthetic_groups() and len(groups) == 24 and sum(map(len, groups)) == 120
+    assert all(m.observed_at.year == 2000 and m.source == "current" for g in groups for m in g)
+    reasons = []
+    for _, key, value in synthetic_anomalies("t", STAMP):
+        with pytest.raises(InvalidMeasurement) as error:
+            parse_event(value if isinstance(value, bytes) else value.encode(),
+                        key=key.decode() if isinstance(key, bytes) else key)
+        reasons.append(str(error.value).split(":")[0])
+    assert reasons == ["out_of_range", "station_key_mismatch", "unknown_station", "invalid_json", "invalid_utf8"]
+
+
+@pytest.mark.parametrize(("stopped", "expected"), [(False, "completed"), (True, "interrupted")])
+def test_sequence_status_distinguishes_completion_and_interruption(settings, tmp_path, stopped, expected):
+    settings = replace(settings, app_mode="test", raw_data_dir=tmp_path, replay_interval_seconds=0)
+    producer = FakeProducer()
+    stop = threading.Event()
+    if stopped:
+        stop.set()
+    assert run_sequence(settings, Publisher(producer, 1), stop) == 0
+    status = json.loads((tmp_path / "producer-test-status.json").read_text(encoding="utf-8"))
+    assert status["status"] == expected and status["expected"] == 120
+    assert status["published"] == (0 if stopped else 120)
+    assert len(producer.sent) == (0 if stopped else 125)
