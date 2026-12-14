@@ -6,11 +6,11 @@ MeteoFlow est un projet de collecte, de traitement, de stockage et de visualisat
 
 ## Objectifs et périmètre
 
-Le projet prévoit de récupérer au moins 30 jours d’historique et d’interroger [Open-Meteo](https://open-meteo.com/en/docs) toutes les 15 minutes pour Paris, Lille, Lyon, Annecy et Genève. Les variables retenues sont la température, l’humidité relative et la vitesse du vent.
+MeteoFlow charge 30 jours d’historique et, en mode réel, interroge [Open-Meteo](https://open-meteo.com/en/docs) toutes les 15 minutes pour Paris, Lille, Lyon, Annecy et Genève. Les variables retenues sont la température, l’humidité relative et la vitesse du vent.
 
-Le traitement par lots doit conserver les données brutes, les valider et les charger dans PostgreSQL. Le flux Kafka doit traiter les conditions actuelles, alimenter le stockage et mettre à jour les indicateurs Redis. Les vues prévues couvrent l’historique, les dernières valeurs, les indicateurs et la comparaison des villes. Un mode hors ligne doit rejouer l’historique toutes les 2 secondes.
+Le traitement par lots conserve les données brutes, les valide et les charge dans PostgreSQL. Le flux Kafka traite les conditions actuelles, alimente le stockage et met à jour les indicateurs Redis. Les trois pages Streamlit couvrent l’historique, les dernières valeurs, les indicateurs et la comparaison des villes. Par défaut, le mode hors ligne rejoue une heure de données toutes les 2 secondes.
 
-## Technologies prévues
+## Technologies
 
 Python, Apache Kafka, PostgreSQL, Redis, Streamlit, Docker Compose, Git, GitHub et JSON Lines.
 
@@ -30,9 +30,9 @@ Python, Apache Kafka, PostgreSQL, Redis, Streamlit, Docker Compose, Git, GitHub 
 - Le rejeu hors ligne publie une heure de mesures toutes les 2 secondes.
 
 **Limites de débit.**
-- L'offre gratuite accepte 600 appels par minute, 5 000 par heure, 10 000 par jour et 300 000 par mois.
+- L'[offre gratuite](https://open-meteo.com/en/pricing) accepte 600 appels par minute, 5 000 par heure, 10 000 par jour et 300 000 par mois.
 - Une requête volumineuse compte pour plusieurs appels.
-- Chaque requête couvre les cinq villes, soit 96 requêtes HTTP par jour en flux.
+- En live, le producteur fait une requête par ville et par cycle. À 96 cycles par jour, cela représente 480 requêtes HTTP hors réessais.
 - Les erreurs 429 et 5xx sont réessayées un nombre limité de fois, avec une attente croissante.
 
 **Clé naturelle.** `(station_id, observed_at, source)` : une ville, un instant UTC, une source (`archive` pour l'historique horaire, `current` pour la collecte à 15 minutes).
@@ -94,26 +94,17 @@ CREATE TABLE rejects (
 
 Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentation de référence. Le sujet officiel (`sujet_projet_final V3.pdf`) et le guide `Guide_Projet_Final_M1_IASI.pdf`, documents de l'enseignant, ne sont pas versionnés. La conformité au sujet est vérifiée dans le [rapport de validation](docs/VALIDATION.md).
 
-## État d’avancement
+## Validation
 
-- Étape 00 — environnement local initialisé.
-- Étapes 01 et 02 — cadrage et conception documentés.
-- Étape 03 — décisions clôturées, dossiers techniques et fichiers de préparation disponibles.
-- Étape 04 — socle Python 3.12, PostgreSQL 16, Kafka KRaft et Redis 7.4.
-- Étape 05 — batch Open-Meteo, archive JSONL et jeu de simulation versionné.
-- Étape 06 — producteur et consommateur Kafka, rejeu hors ligne et collecte live.
-- Étape 07 — indicateurs Redis projetés depuis PostgreSQL, mode test isolé.
-- Étape 08 — tableau de bord Streamlit à trois pages, en lecture seule.
-- Étape 09 — démonstration hors ligne isolée, scripts PowerShell et vérification automatique.
-- Étape 10 — audit technique final depuis un nouveau clone : 102 tests réussis, matrice de conformité et anomalies corrigées dans le [rapport de validation](docs/VALIDATION.md).
+Les **109 tests pytest** couvrent notamment le chargement, la validation des messages, la reprise après incident et le tableau de bord. Les 26 contrôles de démonstration sont distincts. Le [rapport de validation](docs/VALIDATION.md) précise les environnements, les résultats et les points administratifs ouverts.
 
 [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
 
 ## Démarrer MeteoFlow
 
-1. Copier `.env.example` vers `.env` et définir un mot de passe PostgreSQL local. Le fichier `.env` est ignoré par Git.
+1. Depuis la racine du clone neuf, copier `.env.example` vers `.env` (`Copy-Item .env.example .env` sous PowerShell ou `cp .env.example .env` sous macOS) et définir un mot de passe PostgreSQL local. Le fichier `.env` est ignoré par Git.
 2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --build`. Cette commande standard démarre tout le pipeline : PostgreSQL, Kafka et Redis, la création des topics par `kafka-init`, le batch, le consommateur, le producteur en mode `replay` et le tableau de bord sur <http://localhost:8501>.
-3. Exécuter `docker compose run --rm --build diagnostic` pour vérifier la connexion aux trois services.
+3. Exécuter `docker compose run --rm --no-deps diagnostic` pour vérifier la connexion aux trois services.
 
 **Démonstration hors ligne.** Pour une présentation, utiliser le projet isolé `meteoflow-demo` décrit dans le [guide de démonstration](docs/DEMONSTRATION.md) : `scripts\demo\prepare.ps1` une fois avec Internet, puis `start.ps1`, `verify.ps1`, `stop.ps1` et `reset.ps1`, sans aucun téléchargement ni accès Internet des conteneurs. Le projet principal n'est jamais touché.
 
@@ -123,11 +114,11 @@ Pour démarrer uniquement l'infrastructure, sans batch ni rejeu :
 docker compose up -d --wait postgres kafka kafka-init redis
 ```
 
-La première installation requiert Internet pour les images et les dépendances, construites sous le nom stable `meteoflow-python`. Le pipeline démarre ensuite hors ligne avec `docker compose up -d --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte : seul le tableau de bord l’est, sur `127.0.0.1:8501` (variable `DASHBOARD_PORT`). Le réseau Docker porte le nom du projet Compose (`meteoflow_network` par défaut), ce qui permet de lancer un projet de test isolé avec `-p`.
+La première installation requiert Internet pour les images et les dépendances, construites sous le nom stable `meteoflow-python`. Seul le service `batch` construit cette image ; `producer`, `consumer`, `dashboard` et `diagnostic` la réutilisent sans téléchargement (`pull_policy: never`), ce qui évite l’échec aléatoire « image … already exists » de constructions parallèles sous le même nom. Le pipeline démarre ensuite hors ligne avec `docker compose up -d --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte : seul le tableau de bord l’est, sur `127.0.0.1:8501` (variable `DASHBOARD_PORT`). Le réseau Docker porte le nom du projet Compose (`meteoflow_network` par défaut), ce qui permet de lancer un projet de test isolé avec `-p`.
 
 PostgreSQL exécute [sql/init.sql](sql/init.sql) automatiquement lors de l’initialisation d’un volume vide. Un volume existant conserve ses données et requiert une intervention explicite pour toute évolution du schéma.
 
-Pour les tests sous PowerShell, monter le dossier de tests dans le conteneur de diagnostic.
+Pour les tests sous PowerShell, monter le dossier de tests dans le conteneur batch après démarrage de l’infrastructure.
 
 ```powershell
 docker compose run --rm --build -v "${PWD}/tests:/app/tests:ro" batch python -m pytest -p no:cacheprovider tests/unit tests/integration/test_infrastructure.py
@@ -142,7 +133,7 @@ docker compose build batch
 docker compose run --rm -T batch
 ```
 
-Avec `APP_MODE=replay` (par défaut), le service charge le jeu local hors ligne et réserve les deux derniers jours au futur producteur Kafka. Chaque exécution conserve un fichier JSONL dans le volume local `raw_data`, monté sur `/app/data/raw`.
+Avec `APP_MODE=replay` (par défaut), le service charge le jeu local hors ligne et réserve les deux derniers jours au producteur Kafka. Chaque exécution conserve un fichier JSONL dans le volume local `raw_data`, monté sur `/app/data/raw`.
 
 En mode réel, la commande suivante fixe la date de fin. Sans `--end-date`, le batch recherche le dernier jour UTC complet commun aux cinq villes.
 
@@ -210,6 +201,8 @@ Redis est une projection reconstruisible de PostgreSQL, qui reste la source de v
 
 **Script Lua.** Un seul script contrôle toutes ses entrées avant la première écriture, puis met à jour les Hash, le Sorted Set et les compteurs. Aucune autre commande Redis ne s'intercale. En mise à jour, une mesure plus ancienne ne remplace pas la dernière mesure, et `archive` ne remplace pas `current` au même horodatage. Une correction de la même clé est répercutée.
 
+**Redis vide.** Si les métadonnées Redis ont disparu, la prochaine actualisation reconstruit les cinq villes sous verrou. Sans nouveau message, lancer la reconstruction manuelle ci-dessous.
+
 **Projection périmée.** Chaque écriture Redis a lieu sous un verrou consultatif PostgreSQL (`pg_advisory_lock`), après une lecture faite sous ce verrou. Elle porte comme version la position WAL de PostgreSQL, qui ne fait qu'augmenter. Le script refuse une mise à jour dont la version est inférieure à celle déjà stockée. Une reconstruction lancée pendant que le consommateur tourne est donc sérialisée avec lui et ne remplace pas des données plus récentes. Cette version déploie un seul consommateur métier, et seul ce cas a été testé.
 
 **PostgreSQL restauré ou remplacé.** La projection mémorise aussi l'identifiant du cluster PostgreSQL (`pg_identity`, lu dans `pg_control_system()`). Si une mise à jour est refusée parce que la version stockée est plus récente, ou si le cluster a changé, PostgreSQL a été restauré ou remplacé : sous le même verrou, le projecteur relit tout PostgreSQL et reconstruit les seules clés `meteo:*`, sans `FLUSHALL`.
@@ -224,7 +217,7 @@ docker compose run --rm -T --no-deps consumer python -m src.streaming.indicators
 
 **Échecs.** Si Redis échoue après la transaction PostgreSQL, l'actualisation est réessayée `REDIS_MAX_ATTEMPTS` fois (délai `REDIS_TIMEOUT_SECONDS` par commande). Ensuite, le consommateur s'arrête avec le code 1 sans valider l'offset. À son redémarrage, il reconstruit Redis depuis PostgreSQL, puis relit le message sans créer de doublon.
 
-### Contrôles réalisés
+### Résultats historiques des étapes 06 et 07
 
 Les contrôles des étapes 06 et 07 ont été exécutés dans des projets Compose isolés (`-p meteoflow-s06`, `-p meteoflow-s07`), sans lancer de rejeu dans l'environnement principal.
 
@@ -255,7 +248,7 @@ docker compose -p meteoflow-s07 down -v
 
 ## Tableau de bord
 
-Le service `dashboard` sert l'application Streamlit sur <http://localhost:8501>. Il démarre avec `docker compose up -d` ; seul, il se lance par `docker compose up -d dashboard`. L'interface est en français, en lecture seule : aucune action ne modifie, supprime ou rejoue des données. Elle ne charge aucune ressource Internet et fonctionne hors ligne.
+Le service `dashboard` sert l'application Streamlit sur <http://localhost:8501>. Il démarre avec `docker compose up -d` ; une fois l’image construite, il se lance aussi par `docker compose up -d dashboard`. L'interface est en français, en lecture seule : aucune action ne modifie, supprime ou rejoue des données. Elle ne charge aucune ressource Internet et fonctionne hors ligne.
 
 | Page | Source | Contenu |
 |---|---|---|
@@ -275,7 +268,7 @@ Le service `dashboard` sert l'application Streamlit sur <http://localhost:8501>.
 |---|---|---|
 | ![Vue actuelle](docs/Resources/captures/1-vue-actuelle.png) | ![Historique](docs/Resources/captures/2-historique.png) | ![Comparaison](docs/Resources/captures/3-comparaison.png) |
 
-Captures réelles prises par un navigateur Chromium sans interface, sur un projet isolé sans Internet, après le rejeu. Autres captures : [affichage mobile](docs/Resources/captures/mobile.png), [panne Redis](docs/Resources/captures/panne-redis.png), [panne PostgreSQL](docs/Resources/captures/panne-postgresql.png).
+Captures de la version antérieure à la dernière validation, avant le retrait des icônes de navigation. Les vues actuelles ont été contrôlées dans Chrome avec les requêtes externes bloquées. Autres captures : [affichage mobile](docs/Resources/captures/mobile.png), [panne Redis](docs/Resources/captures/panne-redis.png), [panne PostgreSQL](docs/Resources/captures/panne-postgresql.png).
 
 ### Contrôles de l'étape 08
 
@@ -315,4 +308,4 @@ Travail individuel — GHABI Malek
 
 ## Utilisation de l’intelligence artificielle
 
-Un assistant IA a aidé à structurer et rédiger le cadrage et à repérer les informations dans la documentation officielle d’Open-Meteo. Des assistants de programmation (Codex, puis Claude Code à partir de l’étape 06) ont participé à l’écriture du code, des tests et de la documentation, et ont exécuté les contrôles décrits ici. Les choix validés par l’auteur sont consignés dans le registre. La validation des livrables et des choix de conception relève de l’auteur.
+Un assistant IA a aidé à structurer et rédiger le cadrage et à repérer les informations dans la documentation officielle d’Open-Meteo. Des assistants de programmation (Codex, puis Claude Code à partir de l’étape 06) ont participé à l’écriture du code, des tests et de la documentation, et ont aidé à diagnostiquer les erreurs, à exécuter les contrôles et à préparer la livraison Git. Les choix validés par l’auteur sont consignés dans le registre. La validation des livrables et des choix de conception relève de l’auteur.

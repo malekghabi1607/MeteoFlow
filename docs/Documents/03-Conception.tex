@@ -29,16 +29,16 @@ MeteoFlow repose sur six principes, qui guident toutes les décisions de ce docu
 % =====================================================================
 \section{Organisation du code}
 % =====================================================================
-Conformément à D-12, le code Python est découpé en modules à responsabilité unique, regroupés dans le paquet \fichier{pipeline/} et lancés par des services Docker distincts.
+Conformément à D-12, le code Python est découpé en modules à responsabilité unique, regroupés dans le paquet \fichier{src/} et lancés par des services Docker distincts.
 
 \begin{itemize}
-  \item \textbf{Configuration et référentiel} : \fichier{config.py} lit les variables d'environnement et le mode d'exécution ; \fichier{stations.py} décrit les cinq villes.
-  \item \textbf{Accès aux sources} : \fichier{openmeteo.py} interroge l'API avec un délai maximal et de nouvelles tentatives ; \fichier{replay.py} lit le fichier de rejeu.
-  \item \textbf{Traitement} : \fichier{cleaning.py} éclate, normalise, valide et dédoublonne les mesures.
-  \item \textbf{Stockage} : \fichier{db.py} écrit dans PostgreSQL et détecte les heures manquantes ; \fichier{redis\_store.py} maintient les indicateurs Redis ; \fichier{kafka\_utils.py} crée le producteur, le consommateur et les topics.
-  \item \textbf{Programmes} : \fichier{batch.py} charge l'historique, \fichier{producer.py} publie les mesures, \fichier{consumer.py} les stocke, \fichier{dashboard.py} les affiche.
+  \item \textbf{Configuration et référentiel.} \fichier{common/config.py} lit l'environnement. \fichier{sql/init.sql} initialise les cinq villes.
+  \item \textbf{Sources.} \fichier{common/open\_meteo.py} interroge l'API avec des délais et des réessais bornés. Le lot et le producteur lisent aussi le jeu local.
+  \item \textbf{Traitement.} \fichier{batch/archive.py} éclate et dédoublonne les séries. \fichier{common/validation.py} valide les mesures.
+  \item \textbf{Stockage.} \fichier{batch/store.py} détecte les heures absentes. Le paquet \fichier{storage/} regroupe les clients PostgreSQL, Redis et Kafka. \fichier{scripts/init-kafka.sh} crée les topics.
+  \item \textbf{Programmes.} \fichier{src.batch} charge l'historique. Dans \fichier{streaming/}, \fichier{producer.py} publie les mesures et \fichier{consumer.py} les stocke. \fichier{dashboard/app.py} lance Streamlit.
 \end{itemize}
-Les données synthétiques et les anomalies utilisées par les tests sont isolées dans \fichier{tests/fixtures.py}.
+Le producteur génère les mesures synthétiques et les anomalies du mode \fichier{test} dans un projet isolé.
 
 % =====================================================================
 \section{Sources de données et modes d'exécution}
@@ -56,10 +56,10 @@ Le lot vérifie la disponibilité réelle pour les cinq villes et retient E, le 
 \end{itemize}
 
 \subsection{Fonctionnement du rejeu}
-Le jeu prévu dans \fichier{data/replay/} couvrira 32 jours de données réelles pour les cinq villes, de E moins 31 jours à E inclus. Chaque ligne conservera la réponse originale, avec ses horodatages et unités, ainsi que la requête et la date d'extraction. Le rejeu se déroule ainsi :
+Le jeu dans \fichier{data/replay/} couvre 32 jours de données réelles pour les cinq villes, de E moins 31 jours à E inclus. Chaque ligne de \fichier{archive.jsonl} conserve la réponse originale, avec ses horodatages et unités, ainsi que la requête et la date d'extraction. Le rejeu se déroule ainsi :
 \begin{enumerate}
   \item le lot charge les 30 premiers jours depuis ce fichier, par le même code que pour la couche brute ;
-  \item le producteur publie les deux derniers jours dans l'ordre chronologique, une heure de mesures des cinq villes toutes les 2 secondes, sans fabriquer de valeurs intermédiaires à 15 minutes (D-09) ;
+  \item le producteur vérifie \fichier{measurements.jsonl} et publie les deux derniers jours dans l'ordre chronologique, une heure de mesures des cinq villes toutes les 2 secondes, sans fabriquer de valeurs intermédiaires à 15 minutes (D-09) ;
   \item chaque message garde l'horodatage et la source d'origine (\fichier{archive}) ; seul le champ \fichier{mode = replay} signale le rejeu ;
   \item en fin de fichier, le producteur s'arrête.
 \end{enumerate}
@@ -84,7 +84,7 @@ Les bornes sont identiques aux contraintes de PostgreSQL : de −90 à 60 °C po
 Le lot charge l'historique au pas horaire (D-23) ; la figure~\ref{fig:batch} résume son déroulement.
 
 \subsection{Chargement incrémental}
-Pour chaque ville, le lot lit le dernier horodatage chargé (\fichier{max(observed\_at)} pour la source \fichier{archive}) et ne demande que la suite. La réponse brute est écrite dans \fichier{data/raw/}, puis les mesures et les rejets de la ville sont enregistrés dans une seule transaction. Une panne en cours de route n'enregistre donc rien de partiel pour la ville concernée.
+Pour chaque ville, le lot lit le dernier horodatage chargé (\fichier{max(observed\_at)} pour la source \fichier{archive}) et demande en mode réel les journées comportant des heures absentes. La réponse brute est écrite dans \fichier{data/raw/}, puis les mesures et les rejets de la ville sont enregistrés dans une seule transaction. Une panne en cours de route n'enregistre donc rien de partiel pour la ville concernée.
 
 \subsection{Détection des heures manquantes}
 Une panne, une réponse partielle ou une donnée rejetée peut laisser des heures vides avant le dernier horodatage. En mode réel, le lot compare les heures attendues sur les 30 jours complets définis par C-07 aux mesures présentes, regroupe les heures manquantes en plages de jours et les redemande à l'API. En mode rejeu, la vérification s'appuie sur les 30 premiers jours du jeu local.
@@ -97,7 +97,7 @@ Une heure rejetée n'est pas exclue définitivement : elle reste dans les heures
 % =====================================================================
 \section{Traitement en flux}
 % =====================================================================
-Le producteur publie chaque mesure dans \fichier{meteo.measurements}, avec l'identifiant de la ville comme clé (D-17). Kafka préserve l'ordre de publication dans la partition de la ville. Une réponse de l'API inexploitable part directement dans \fichier{meteo.rejects}.
+Le producteur publie chaque mesure dans \fichier{meteo.measurements}, avec l'identifiant de la ville comme clé (D-17). Kafka préserve l'ordre de publication dans la partition de la ville. Le producteur journalise les échecs HTTP et les erreurs de structure. Une mesure hors limites part dans \fichier{meteo.rejects}.
 
 Le producteur attend la confirmation de Kafka pour chaque publication (D-42) : une publication non confirmée n'est jamais comptée comme réussie. En mode \fichier{replay}, il publie une seule fois les 240 mesures réservées, puis s'arrête (D-47).
 

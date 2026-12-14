@@ -82,7 +82,7 @@ CREATE TABLE rejects (
   \item \textbf{Clés} : la clé primaire composée de \fichier{measurements} applique D-15 ; la clé étrangère vers \fichier{stations} interdit une mesure d'une ville inconnue.
   \item \textbf{Domaines} : la source ne prend que les valeurs \fichier{archive} et \fichier{current} ; chaque valeur est bornée physiquement, avec les mêmes bornes que la validation Python.
   \item \textbf{Complétude} : une mesure contient au moins une valeur.
-  \item \textbf{Rejets idempotents} : l'empreinte SHA-256 de la donnée, unique avec la raison, empêche d'enregistrer deux fois le même rejet.
+  \item \textbf{Rejets idempotents} : l'empreinte SHA-256 de la donnée avec sa ville, unique avec la raison, empêche d'enregistrer deux fois le même rejet.
 \end{itemize}
 
 \figurepaysage{mld.pdf}{Modèle logique des données}{fig:mld}
@@ -140,21 +140,21 @@ rejects & station\_id & TEXT & Ville indiquée dans la donnée, si présente \cd
 rejects & observed\_at & TIMESTAMPTZ & Horodatage de la donnée, s'il est lisible \cdcligne
 rejects & reason & TEXT & Raison du rejet \cdcligne
 rejects & payload & JSONB & Donnée d'origine \cdcligne
-rejects & payload\_hash & TEXT & Empreinte SHA-256 de la donnée \cdcligne
+rejects & payload\_hash & TEXT & Empreinte SHA-256 de la donnée avec sa ville \cdcligne
 rejects & rejected\_at & TIMESTAMPTZ & Date du rejet \cdcligne
 \end{cdctableau}
 
 % =====================================================================
 \section{Structures Redis}
 % =====================================================================
-Redis contient les indicateurs fixés par D-19, D-20 et D-49 à D-56. C'est une projection de PostgreSQL, reconstruisible à tout moment. Aucune clé n'expire (D-54).
+Redis contient les indicateurs fixés par D-19, D-20 et D-49 à D-56. C'est une projection de PostgreSQL, reconstructible à tout moment. Aucune clé n'expire (D-54).
 
 \begin{cdctableau}{L{4cm}|L{1.8cm}|Y}{\thd{Clé} & \thd{Type} & \thd{Contenu}}
 \fichier{meteo:latest:<ville>} & Hash & Dernière mesure retenue : identifiant et nom, horodatage UTC, source et rang, température (°C), humidité (\%), vent (km/h) \cdcligne
 \fichier{meteo:stats:<ville>} & Hash & Nombre exact de mesures de la ville (D-52) \cdcligne
 \fichier{meteo:ranking:temp} & Sorted Set & Ville → température de la mesure retenue (classement) \cdcligne
 \fichier{meteo:stats:global} & Hash & Nombre exact de mesures distinctes, moyenne des dernières températures disponibles (D-53) et nombre de villes concernées \cdcligne
-\fichier{meteo:meta} & Hash & Version de la projection, dates de mise à jour et de reconstruction, unités \cdcligne
+\fichier{meteo:meta} & Hash & Identité PostgreSQL, version, dates de mise à jour et de reconstruction, unités \cdcligne
 \end{cdctableau}
 
 \subsection{Règles de mise à jour}
@@ -207,18 +207,19 @@ Un message de \fichier{meteo.rejects} conserve le message d'origine à l'identiq
              \"humidity_pct\": 250, ...}",
  "payload_encoding": "utf-8", "rejected_at": "2026-12-14T13:51:34.227746Z"}
 \end{code}
-Une réponse de l'API inexploitable détectée par le producteur porte \fichier{stage = producer}. Elle n'a pas de position Kafka : son identifiant est \fichier{open-meteo:<ville>:<date de collecte>} et son contenu est la réponse JSON (\fichier{payload\_encoding = json}).
+Une mesure hors limites détectée par le producteur porte \fichier{stage = producer}. Elle n'a pas de position Kafka : son identifiant est \fichier{open-meteo:<ville>:<date de collecte>} et son contenu est la réponse JSON (\fichier{payload\_encoding = json}).
 
 % =====================================================================
 \section{Fichiers JSON Lines}
 % =====================================================================
-La couche brute (\fichier{data/raw/}) conserve chaque réponse de l'API telle quelle, à raison d'une ligne par appel, avec la date et la requête d'origine :
+La couche brute (\fichier{data/raw/}) conserve les réponses JSON archivées, à raison d'une ligne par appel, avec la date et la requête d'origine :
 \begin{code}
 {"fetched_at": "2026-12-14T09:35:04Z", "source": "archive",
- "request": "https://archive-api.open-meteo.com/v1/archive?latitude=48.8566&...",
+ "request": {"url": "https://archive-api.open-meteo.com/v1/archive",
+             "latitude": 48.85341, "longitude": 2.3488, ...},
  "station_id": "paris",
  "response": { ...réponse de l'API, telle quelle... }}
 \end{code}
-Le fichier de rejeu (\fichier{data/replay/}) utilise exactement le même format. Il contient des réponses réelles de l'API Archive et il est versionné pour fonctionner sans réseau.
+Dans \fichier{data/replay/}, \fichier{archive.jsonl} conserve les réponses des cinq villes. \fichier{measurements.jsonl} contient les 240 mesures normalisées du rejeu. \fichier{manifest.json} fournit les dates, les volumes et les empreintes des deux fichiers.
 
 \end{document}

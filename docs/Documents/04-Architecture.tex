@@ -22,7 +22,7 @@ MeteoFlow suit une architecture modulaire Python déployée en services Docker (
   \item \textbf{le flux} : le producteur publie les mesures dans Kafka, le consommateur les écrit dans PostgreSQL puis met à jour Redis ; ses rejets vont dans le topic \fichier{meteo.rejects} ;
   \item \textbf{la restitution} : Streamlit lit Redis pour la situation actuelle, PostgreSQL pour l'historique et la comparaison.
 \end{itemize}
-En trait plein figure le chemin des données valides, en pointillés rouges celui des rejets. Tous les services, sauf l'API Open-Meteo, démarrent avec \fichier{docker compose up}.
+En trait plein figure le chemin des données valides, en pointillés rouges celui des rejets. La commande \fichier{docker compose up} lance huit services par défaut. Le diagnostic et le relais sont optionnels.
 
 % =====================================================================
 \section{Composants}
@@ -44,13 +44,14 @@ PostgreSQL conserve les données de référence : ses trois tables sont créées
 \fichier{postgres} & \fichier{postgres:16-alpine} & — & — \cdcligne
 \fichier{redis} & \fichier{redis:7.4-alpine} & — & — \cdcligne
 \fichier{kafka} & \fichier{apache/kafka:3.9.0} & — & — \cdcligne
-\fichier{batch} & \fichier{meteoflow} & \fichier{postgres} sain & Non \cdcligne
-\fichier{producer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Après un échec, trois fois au plus \cdcligne
-\fichier{consumer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres}, \fichier{redis} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Automatique \cdcligne
-\fichier{dashboard} & \fichier{meteoflow} & \fichier{postgres}, \fichier{redis} démarrés & Automatique \cdcligne
+\fichier{kafka-init} & \fichier{apache/kafka:3.9.0} & \fichier{kafka} sain & Non \cdcligne
+\fichier{batch} & \fichier{meteoflow-python} & \fichier{postgres} sain & Non \cdcligne
+\fichier{producer} & \fichier{meteoflow-python} & \fichier{kafka}, \fichier{postgres} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Après un échec, trois fois au plus \cdcligne
+\fichier{consumer} & \fichier{meteoflow-python} & \fichier{kafka}, \fichier{postgres}, \fichier{redis} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Automatique \cdcligne
+\fichier{dashboard} & \fichier{meteoflow-python} & \fichier{postgres}, \fichier{redis} démarrés & Automatique \cdcligne
 \end{cdctableau}
 
-Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_isready} pour PostgreSQL, \fichier{redis-cli ping} pour Redis et \fichier{kafka-broker-api-versions.sh} pour Kafka. Un service ne démarre que lorsque ses dépendances sont saines. Le redémarrage automatique (\fichier{unless-stopped}) relance le consommateur après une panne. Le producteur n'est relancé qu'après une sortie en erreur (\fichier{on-failure:3}) : un rejeu terminé n'est pas recommencé. La commande standard \fichier{docker compose up} démarre tout le pipeline ; \fichier{docker compose up -d --wait postgres kafka kafka-init redis} démarre l'infrastructure seule. Les programmes Python partagent l'image \fichier{meteoflow-python}. Le mode \fichier{test} est refusé sur le projet Compose principal \fichier{meteoflow}. Les deux services de flux arrêtent proprement leur traitement sur SIGINT et SIGTERM (D-48).
+Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_isready} pour PostgreSQL, \fichier{redis-cli ping} pour Redis et \fichier{kafka-broker-api-versions.sh} pour Kafka. Le profil \fichier{diagnostic} vérifie les trois services après initialisation. Le redémarrage automatique (\fichier{unless-stopped}) relance le consommateur après une panne. Le producteur n'est relancé qu'après une sortie en erreur (\fichier{on-failure:3}) : un rejeu terminé n'est pas recommencé. La commande standard \fichier{docker compose up} démarre tout le pipeline ; \fichier{docker compose up -d --wait postgres kafka kafka-init redis} démarre l'infrastructure seule. Les programmes Python partagent l'image \fichier{meteoflow-python}. Le mode \fichier{test} est refusé sur le projet Compose principal \fichier{meteoflow}. Les deux services de flux arrêtent proprement leur traitement sur SIGINT et SIGTERM (D-48).
 
 \figurepaysage{architecture.pdf}{Architecture de MeteoFlow : lots, flux et rejets}{fig:archi}
 
@@ -108,19 +109,21 @@ La figure~\ref{fig:sequence} détaille les échanges entre les composants pendan
 \section{Arborescence du dépôt}
 % =====================================================================
 \begin{code}
-projet-final-bdd-iasi/
-├── pipeline/             code Python (modules du document 03)
-├── sql/init.sql          schéma PostgreSQL
-├── tests/                tests pytest et données synthétiques
-├── data/raw/             couche brute (non versionnée)
-├── data/replay/          fichier de rejeu, données réelles (versionné)
-├── docs/                 documents du projet
-├── docker-compose.yml    7 services
-├── Dockerfile            image Python 3.12 commune
-├── requirements.txt      dépendances (D-22)
-├── .env.example          variables documentées
-├── .gitignore            exclut .env et data/raw
-└── README.md
+MeteoFlow/
+|-- src/                  code Python (modules du document 03)
+|-- sql/init.sql          schéma PostgreSQL
+|-- tests/                tests pytest et données synthétiques
+|-- data/raw/             couche brute (non versionnée)
+|-- data/replay/          fichier de rejeu, données réelles (versionné)
+|-- docs/                 documents du projet
+|-- docker-compose.yml    8 services par défaut et diagnostic optionnel
+|-- docker-compose.demo.yml   réseau interne et relais access
+|-- scripts/              initialisation, diagnostic et démonstration
+|-- Dockerfile            image Python 3.12 commune
+|-- requirements.txt      dépendances (D-22)
+|-- .env.example          variables documentées
+|-- .gitignore            exclut .env et data/raw
++-- README.md
 \end{code}
 
 \end{document}

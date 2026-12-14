@@ -30,3 +30,9 @@ secrets
 **/*.zip
 **/*.bak
 **/*.dump
+.claude
+.codex
+.cursor
+AGENTS.md
+CLAUDE.md
+.github/copilot-instructions.md

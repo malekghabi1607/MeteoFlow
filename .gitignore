@@ -2,7 +2,6 @@
 .env
 .env.*
 !.env.example
-!.env.*.example
 
 # Python
 __pycache__/
@@ -66,3 +65,20 @@ docker-data/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Configuration locale et rapports de travail
+.claude/
+.codex/
+.cursor/
+AGENTS.md
+CLAUDE.md
+.github/copilot-instructions.md
+/docs/AUDIT_CODEX/
+pycache/
+*.synctex
+*.lof
+*.lot
+*.bcf
+*.run.xml
+*.bbl
+*.blg

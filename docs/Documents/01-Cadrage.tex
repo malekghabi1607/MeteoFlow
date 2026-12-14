@@ -76,10 +76,10 @@ Open-Meteo est gratuit et sans clé pour un usage non commercial. L'offre gratui
   \item \textbf{Historique} : l'API Archive (\fichier{archive-api.open-meteo.com/v1/archive}), interrogée avec \fichier{start\_date} et \fichier{end\_date}. Elle fournit des données horaires dont la disponibilité est vérifiée avant de choisir la date de fin (C-07).
   \item \textbf{Valeurs actuelles} : l'API de prévision (\fichier{api.open-meteo.com/v1/forecast?current=…}), au pas de 15 minutes.
 \end{itemize}
-Plusieurs villes peuvent être demandées en une seule requête, en séparant les coordonnées par des virgules : la réponse est une liste dans le même ordre. En flux, une requête toutes les 15 minutes pour les cinq villes représente 96 requêtes HTTP par jour, hors reprises. Le décompte du quota dépend des paramètres de la requête.
+Le producteur interroge chaque ville séparément. Avec un cycle toutes les 15 minutes, il effectue 96 cycles et 480 requêtes HTTP par jour hors réessais. Le décompte du quota dépend des paramètres de la requête.
 
 \subsection{Données collectées}
-Trois variables sont collectées, avec des unités fixes dans tout le projet : la température à 2 m (\fichier{temperature\_2m}, en °C), l'humidité relative à 2 m (\fichier{relative\_humidity\_2m}, en \%) et la vitesse du vent à 10 m (\fichier{wind\_speed\_10m}, en km/h, demandée explicitement avec \fichier{wind\_speed\_unit=kmh}). Les horodatages sont demandés en UTC (\fichier{timezone=UTC}) et normalisés au format ISO 8601.
+Trois variables sont collectées, avec des unités fixes dans tout le projet : la température à 2 m (\fichier{temperature\_2m}, en °C), l'humidité relative à 2 m (\fichier{relative\_humidity\_2m}, en \%) et la vitesse du vent à 10 m (\fichier{wind\_speed\_10m}, en km/h, demandée explicitement avec \fichier{wind\_speed\_unit=kmh}). Les horodatages sont demandés en UTC (\fichier{timezone=GMT}) et normalisés au format ISO 8601.
 
 \begin{encadre}[Fréquence d'interrogation et fréquence d'actualisation]
 Interroger l'API toutes les 15 minutes permet de suivre le pas des valeurs actuelles, mais ne garantit pas une mesure nouvelle à chaque appel : les modèles sous-jacents sont recalculés toutes les une à six heures. Les appels répétés produisent alors des doublons, que la clé naturelle absorbe.
@@ -120,7 +120,7 @@ Le code doit être lisible, découpé en modules, sans code mort, avec des erreu
 \begin{itemize}
   \item \textbf{Délai très court} : le socle est construit d'abord, les bonus ensuite, comme le recommande le sujet.
   \item \textbf{Réseau indisponible à la correction} : le mode hors ligne par défaut rejoue un fichier versionné dans le dépôt.
-  \item \textbf{Limite de débit atteinte} : une seule requête couvre les cinq villes, et les erreurs 429 sont réessayées avec une attente croissante.
+  \item \textbf{Limite de débit atteinte} : le producteur espace les cycles de collecte et les erreurs 429 sont réessayées avec une attente croissante.
   \item \textbf{Doublons lors des relectures Kafka} : la clé naturelle et \fichier{ON CONFLICT} les absorbent ; Redis compare les horodatages.
   \item \textbf{Secret commité par erreur} : \fichier{.env} est exclu par \fichier{.gitignore} et le dépôt est contrôlé avant l'étiquette.
   \item \textbf{Démarrage désordonné des conteneurs} : chaque service attend que ses dépendances soient saines.

@@ -6,11 +6,21 @@ Le projet principal `meteoflow` n'est jamais arrêté, modifié ni supprimé. Se
 
 ## 1. Prérequis
 
-- Windows avec Docker Desktop démarré. Docker Compose v2.24 ou plus récent est requis pour `!reset`.
+- Windows ou macOS avec Docker Desktop démarré en mode conteneurs Linux. Docker Compose v2.24 ou plus récent est requis pour `!reset`.
 - Le dépôt cloné et un fichier `.env` copié depuis `.env.example`, avec un mot de passe dans `POSTGRES_PASSWORD`.
 - Le port local 8501 libre, ou un autre port choisi avec `-Port`.
 
-Les scripts sont dans `scripts/demo/` et peuvent être lancés depuis n'importe quel dossier. Si la stratégie d'exécution bloque les scripts, préfixer chaque commande par `powershell -ExecutionPolicy Bypass -File`, par exemple :
+Sous macOS avec PowerShell 7, lancer depuis la racine du dépôt les commandes suivantes dans le Terminal. Utiliser le même port à chaque étape si le port par défaut est occupé.
+
+```sh
+pwsh -NoProfile -File ./scripts/demo/prepare.ps1 -Port 8502
+pwsh -NoProfile -File ./scripts/demo/start.ps1 -Port 8502
+pwsh -NoProfile -File ./scripts/demo/verify.ps1 -Port 8502
+# Après la présentation
+pwsh -NoProfile -File ./scripts/demo/stop.ps1
+```
+
+Sous Windows, les exemples suivants supposent une console PowerShell ouverte à la racine du dépôt. Les scripts sont dans `scripts/demo/` et peuvent être lancés depuis n'importe quel dossier. Si la stratégie d'exécution bloque les scripts, préfixer chaque commande par `powershell -ExecutionPolicy Bypass -File`, par exemple :
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\demo\start.ps1
@@ -66,8 +76,8 @@ Le script lance le vérificateur `python -m src.demo.verify` dans le projet de d
 |---|---|
 | PostgreSQL | 5 stations ; 3 840 mesures distinctes ; aucun doublon ; 768 par ville ; aucun rejet batch |
 | Redis | 5 dernières mesures ; 5 villes classées ; compteur global 3 840 ; 768 par ville ; moyenne 6,48 °C ; identité avec une projection relue dans PostgreSQL |
-| Kafka | topics et partitions (3 et 1) ; retard de consommation nul ; aucun message dans `meteo.rejects` ; producteur `completed` avec 240/240 publications confirmées |
-| Isolement | réseau interne ; PostgreSQL, Kafka et Redis sans autre réseau ; aucune connexion sortante possible depuis le consommateur, le tableau de bord et le relais |
+| Kafka | topics et partitions (3 et 1) ; retard de consommation nul ; aucun message dans `meteo.rejects` ; producteur `completed` avec 240/240 publications confirmées et somme des offsets hauts au moins égale à 240 |
+| Isolement | réseau interne ; PostgreSQL, Kafka et Redis sans autre réseau ; sonde IPv4 depuis le consommateur, le tableau de bord et le relais (réseau inaccessible attendu) |
 | Streamlit | services `dashboard` et `access` sains ; `/_stcore/health` répond `ok` ; la page répond en HTTP 200 sur `http://localhost:<port>` |
 
 Codes de sortie :
@@ -101,9 +111,9 @@ docker pull postgres:16-alpine && docker pull apache/kafka:3.9.0 && docker pull 
 docker build -t meteoflow-python .
 # démarrage hors ligne (DASHBOARD_PORT=8502 pour un autre port)
 docker compose -p meteoflow-demo -f docker-compose.yml -f docker-compose.demo.yml up -d --pull never --no-build
-# vérification
+# vérification métier uniquement, après le rejeu (les 26 contrôles nécessitent verify.ps1)
 docker compose -p meteoflow-demo -f docker-compose.yml -f docker-compose.demo.yml run --rm --no-deps -T producer python -m src.demo.verify
-# arrêt, puis réinitialisation
+# arrêt, puis réinitialisation facultative qui efface les volumes de démonstration
 docker compose -p meteoflow-demo -f docker-compose.yml -f docker-compose.demo.yml stop
 docker compose -p meteoflow-demo -f docker-compose.yml -f docker-compose.demo.yml down --volumes
 ```

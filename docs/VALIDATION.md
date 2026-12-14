@@ -1,5 +1,7 @@
 # Rapport de validation technique — MeteoFlow
 
+> Les sections 1 à 9 retracent les essais sur `8385981`. Les [résultats de livraison](#10-validation-de-la-livraison) portent sur les corrections apportées après `2b08c3a`.
+
 Audit final de l'étape 10 (décisions D-75 à D-82), réalisé le 14 décembre 2026. Ce rapport présente des constats techniques, avec leurs preuves. Il ne contient aucune note, et l'évaluation reste celle de l'enseignant.
 
 ## 1. Version auditée et environnement
@@ -228,3 +230,39 @@ Aucune anomalie **bloquante**. La seule anomalie **majeure**, A-01, est corrigé
 Le projet est **techniquement prêt pour le rendu**, sous deux réserves :
 - l'étiquette `v1.0`, à poser à l'étape 12 ;
 - les écarts administratifs du §8 (binôme, dépôt public, accès de l'enseignant), qui ne relèvent pas du code.
+
+## 10. Validation de la livraison
+
+Les essais du 14 décembre 2026 ont été effectués sur macOS arm64 avec Docker Desktop, Docker 28.5.1, Compose 2.40.2-desktop.1 et PowerShell 7.7.1. Trois projets isolés ont servi au démarrage standard, aux tests et à la démonstration. Dans les copies de contrôle, les noms de projet et d’image et les ports ont été réservés à ces essais. Les volumes étaient neufs, le cache de construction disponible.
+
+| Vérification après nettoyage | Résultat |
+|---|---|
+| Démarrage | `docker compose up -d --build` puis `docker compose up -d --no-build` réussis. Le diagnostic trouve cinq stations, deux topics et une réponse Redis au PING. |
+| Tests | **109 réussis en 13,36 s**, dont 89 unitaires et 20 d’intégration. Les 102 tests de départ ont été conservés. |
+| Historique et rejeu | Deux SHA-256 conformes au [manifeste](../data/replay/manifest.json). Après 3 600 insertions initiales, 240 publications confirmées en 94 s, 3 840 mesures en base, aucun rejet et retard Kafka nul. |
+| [Démonstration](DEMONSTRATION.md) | `prepare.ps1`, `start.ps1`, puis **26 contrôles réussis en 100 s** avec `verify.ps1`. Ces contrôles s’ajoutent aux tests pytest. |
+| Chrome | Vue actuelle, Historique et Comparaison sans exception Streamlit ni requête externe. Cinq villes, moyenne des dernières températures de 6,48 °C, plage historique de −3,5 à 16,3 °C. |
+| Documentation | Trois passes XeLaTeX depuis `docs/Documents`. Même pagination que les cinq PDF livrés (7, 5, 10, 8 et 10 pages). La police de remplacement sur Mac modifie certaines coupures de ligne. |
+
+### Corrections vérifiées
+
+- Le lot conserve la première observation valide et distingue les rejets par station. Le consommateur traite aussi les messages JSON trop imbriqués. Le producteur borne son attente quand la file Kafka est pleine.
+- La projection Redis récupère les métadonnées manquantes. Les tests qui modifient des données refusent le projet principal.
+- La démonstration contrôle les offsets Kafka et distingue une absence de route réseau d’une erreur de commande. Le tableau de bord suit l’intervalle configuré et ne charge plus d’icônes externes.
+- Quatre constructions concurrentes pouvaient exporter la même image et échouer avec `image already exists`. Désormais seul `batch` construit l’image commune. Vérifier avec `docker compose --profile diagnostic build --print` que la seule cible est `batch`.
+
+### Reproduire les tests
+
+Dans un clone de test avec son propre fichier `.env`, utiliser un nom de projet inédit et ne pas démarrer le producteur pendant les tests. La commande de construction utilise l’étiquette locale partagée `meteoflow-python`.
+
+```sh
+docker compose -p meteoflow-validation build batch
+docker compose -p meteoflow-validation up -d --wait postgres kafka kafka-init redis
+docker compose -p meteoflow-validation run --rm --no-deps -T batch
+docker compose -p meteoflow-validation run --rm --no-deps -T -v "${PWD}/tests:/app/tests:ro" batch python -m pytest -p no:cacheprovider -q tests
+docker compose -p meteoflow-validation stop
+```
+
+Les sept dépendances directes sont fixées dans [requirements.txt](../requirements.txt). L’image testée comprend 43 distributions Python, pip inclus. Les dépendances transitives et les étiquettes Docker peuvent évoluer. L’environnement observé utilise Python 3.12.12, Kafka 3.9.0, Redis 7.4.12 et PostgreSQL 16.13. Pour comparer une nouvelle installation, relever `docker run --rm meteoflow-python python -m pip freeze --all` et les empreintes des images avec `docker image inspect`.
+
+La validation native sous Windows reste ouverte, notamment pour Windows PowerShell 5.1, Docker Desktop, les montages de chemins, les sondes réseau, les accents et `docs/Compiler.bat`. Les questions administratives du §8 restent distinctes de ces résultats techniques. Aucun tag de livraison n’a été créé à cette étape.

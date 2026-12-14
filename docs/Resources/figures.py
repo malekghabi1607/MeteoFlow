@@ -49,7 +49,7 @@ def logo():
 <path d='M20,64 q9,-7 18,0 t18,0 t18,0' fill='none' stroke='white' stroke-width='6' stroke-linecap='round'/>
 <path d='M20,79 q9,-7 18,0 t18,0 t18,0' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' opacity='0.75'/>"""
     body = icon + f"<text x='116' y='68' font-size='62' font-weight='700' fill='{TX}' letter-spacing='-1'>Meteo<tspan fill='{OR}'>Flow</tspan></text>"
-    s = f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 440 96' width='440' height='96' {F}>{body}</svg>"
+    s = f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 460 96' width='460' height='96' {F}>{body}</svg>"
     save('logo-meteoflow', s)
 
 # ------------------------------------------------------------------ architecture
@@ -60,7 +60,7 @@ def architecture():
     b += box(30, 95, 120, 60, 'Open-Meteo', 'API Archive')
     b += box(30, 300, 120, 60, 'Open-Meteo', 'API actuelle')
     b += group(205, 45, 165, 210, 'Lots — historique', fill=ORC, stroke=OR, lcol=ORF)
-    b += box(215, 95, 145, 60, 'batch.py', 'nettoyage, validation')
+    b += box(215, 95, 145, 60, 'src.batch', 'nettoyage, validation')
     b += box(215, 190, 145, 50, 'data/raw', 'JSON Lines (brut)', stroke=GR)
     b += group(205, 265, 165, 200, 'Flux — collecte', fill=ORC, stroke=OR, lcol=ORF)
     b += box(215, 300, 145, 60, 'producer.py', 'live · replay · test')
@@ -83,7 +83,7 @@ def architecture():
     b += arrow('M150,330 H213', label='live', lx=176, ly=348)
     b += arrow('M287,395 V362', label='mode replay', lx=293, ly=385, anchor='start')
     b += arrow('M360,325 H418')
-    b += arrow('M360,345 H385 V415 H418', red=True, label='réponse inexploitable', lx=505, ly=457)
+    b += arrow('M360,345 H385 V415 H418', red=True, label='mesure hors limites', lx=505, ly=457)
     b += arrow('M590,325 H633')
     b += arrow('M700,360 V415 H592', red=True, label='invalide', lx=708, ly=400, anchor='start')
     b += arrow('M780,315 H800 V160 H818', label='ON CONFLICT', lx=804, ly=280, anchor='start', col=GR)
@@ -149,7 +149,7 @@ def mld():
     b = ''
     s, ps, _ = table(20, 20, 260, 'stations', [('PK', 'station_id', 'TEXT'), ('', 'name', 'TEXT'), ('', 'latitude', 'DOUBLE'), ('', 'longitude', 'DOUBLE')]); b += s
     s, pm, _ = table(370, 20, 290, 'measurements', [('PK FK', 'station_id', 'TEXT'), ('PK', 'observed_at', 'TIMESTAMPTZ'), ('PK', 'source', 'TEXT'), ('', 'temperature_c', 'NUMERIC(5,2)'), ('', 'humidity_pct', 'NUMERIC(5,2)'), ('', 'wind_speed_kmh', 'NUMERIC(5,1)'), ('', 'ingested_at', 'TIMESTAMPTZ')]); b += s
-    s, pr, _ = table(720, 20, 260, 'rejects', [('PK', 'reject_id', 'BIGSERIAL'), ('', 'station_id', 'TEXT'), ('', 'observed_at', 'TIMESTAMPTZ'), ('', 'reason', 'TEXT'), ('', 'payload', 'JSONB'), ('UQ', 'payload_hash', 'TEXT'), ('', 'rejected_at', 'TIMESTAMPTZ')]); b += s
+    s, pr, _ = table(720, 20, 260, 'rejects', [('PK', 'reject_id', 'BIGSERIAL'), ('', 'station_id', 'TEXT'), ('', 'observed_at', 'TIMESTAMPTZ'), ('UQ', 'reason', 'TEXT'), ('', 'payload', 'JSONB'), ('UQ', 'payload_hash', 'TEXT'), ('', 'rejected_at', 'TIMESTAMPTZ')]); b += s
     y = ps['station_id']
     b += f"<path d='M368,{pm['station_id']} H282' fill='none' stroke='{OR}' stroke-width='1.5' marker-end='url(#o)'/>"
     b += f"<text x='325' y='{y-8}' text-anchor='middle' font-size='10.5' fill='{GR}'>n — 1</text>"
@@ -174,7 +174,7 @@ def sequence():
         (2, 3, 'Indicateurs relus (1 requête, verrou)', 'm'),
         (2, 4, 'Lua atomique : dernière mesure, compteurs', 'm'),
         (2, 1, "commit synchrone de l'offset du message", 'o'),
-        (5, 4, 'Lecture toutes les 5 s', 'm'),
+        (5, 4, 'Lecture toutes les 2 s', 'm'),
     ]
     ys, y = [], 105
     for a, c, t, k in msgs:
@@ -229,22 +229,22 @@ def step(x, y, w, h, n, title, sub=None, stroke=OR):
 def flux_batch():
     b = ''
     X, W = 40, 400
-    b += step(X, 20, W, 56, 1, 'Calculer la période à charger', 'après le dernier horodatage archive de la ville')
+    b += step(X, 20, W, 56, 1, 'Calculer la période à charger', 'journées avec heures absentes en mode live')
     b += step(X, 110, W, 56, 2, 'Appeler l’API Archive', 'ou lire le fichier de rejeu (mode hors ligne)')
     b += step(X, 200, W, 56, 3, 'Écrire la réponse brute', 'data/raw/…jsonl, telle quelle')
     b += step(X, 290, W, 56, 4, 'Nettoyer et valider', 'UTC ISO 8601, unités, bornes, doublons')
     b += step(X, 380, W, 56, 5, 'Transaction PostgreSQL', 'INSERT … ON CONFLICT (mesures, rejets)')
-    b += step(X, 470, W, 56, 6, 'Détecter les heures manquantes', 'heures attendues de J−30 à J−5 sans mesure')
+    b += step(X, 470, W, 56, 6, 'Détecter les heures manquantes', 'heures absentes des 30 jours du lot')
     b += diamond(X + W / 2, 590, 190, 72, 'Trous ?')
     b += box(X + 120, 665, 160, 44, 'Fin', 'heures absentes journalisées', stroke=TX, fs=14)
     b += box(530, 290, 200, 56, 'Table rejects', 'donnée + raison', stroke=RED, fs=14)
-    b += box(530, 555, 200, 70, 'Plages à redemander', 'une fois par lancement', stroke=OR, fs=14)
+    b += box(530, 555, 200, 70, 'Plages à redemander', 'au prochain lot live', stroke=OR, fs=14)
     for y in (76, 166, 256, 346, 436):
         b += arrow(f'M{X+W/2},{y} V{y+32}')
     b += arrow(f'M{X+W/2},526 V552')
     b += arrow(f'M{X+W/2},626 V663', label='non', lx=X + W / 2 + 10, ly=650, anchor='start')
     b += arrow(f'M{X+W/2+95},590 H528', label='oui', lx=X + W / 2 + 120, ly=582, anchor='start')
-    b += arrow('M730,590 H748 V138 H442', label='retour à l’étape 2', lx=740, ly=128, anchor='end')
+    b += arrow('M730,590 H748 V138 H442', label='prochain lancement live', lx=740, ly=128, anchor='end')
     b += arrow(f'M{X+W},318 H528', red=True, label='invalide', lx=485, ly=310)
     save('flux-batch', svg(760, 720, b))
 
