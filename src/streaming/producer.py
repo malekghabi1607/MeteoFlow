@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+import random
 import threading
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -79,7 +80,8 @@ def load_replay(directory: Path) -> list[list[Measurement]]:
     return groups
 
 
-def run_replay(settings: Settings, publisher: Publisher, groups, stop, *, clock=monotonic, now=now_utc) -> int:
+def run_replay(settings: Settings, publisher: Publisher, groups, stop, *, clock=monotonic, now=now_utc,
+               mode="replay") -> int:
     """Publie un groupe horaire toutes les REPLAY_INTERVAL_SECONDS et retourne le nombre de confirmations."""
     started = clock()
     published = 0
@@ -88,11 +90,48 @@ def run_replay(settings: Settings, publisher: Publisher, groups, stop, *, clock=
         if stop.is_set() or (delay > 0 and stop.wait(delay)):
             break
         published += publisher.publish(
-            event_message(settings.kafka_measurements_topic, m, "replay", now()) for m in group
+            event_message(settings.kafka_measurements_topic, m, mode, now()) for m in group
         )
         LOGGER.info("Rejeu %02d/%d %s : %d messages confirmés, total %d", index + 1, len(groups),
                     utc_iso(group[0].observed_at), len(group), published)
     return published
+
+
+def write_status(settings: Settings, status: dict) -> Path:
+    """Statut du dernier rejeu, lisible après l'arrêt : completed, interrupted ou failed."""
+    path = settings.raw_data_dir / f"producer-{status['mode']}-status.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(status, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+    return path
+
+
+# ---------------------------------------------------------------------- test
+SYNTHETIC_START = datetime(2000, 1, 1, tzinfo=UTC)
+
+
+def synthetic_groups(hours: int = 24, seed: int = 20261215) -> list[list[Measurement]]:
+    """Mesures synthétiques reproductibles, datées de l'an 2000 pour rester distinctes des données réelles."""
+    rng = random.Random(seed)
+    return [[
+        Measurement(station, SYNTHETIC_START + timedelta(hours=hour), round(rng.uniform(-5, 15), 1),
+                    rng.randint(40, 100), round(rng.uniform(0, 40), 1), "current")
+        for station in sorted(STATION_IDS)
+    ] for hour in range(hours)]
+
+
+def synthetic_anomalies(topic: str, produced_at: datetime) -> list:
+    """Messages volontairement invalides, destinés à meteo.rejects."""
+    valid = json.loads(MeasurementEvent(Measurement("lyon", SYNTHETIC_START, 5.0, 80, 10.0, "current"),
+                                        "test", produced_at).to_json())
+    return [
+        (topic, "lyon", json.dumps(valid | {"humidity_pct": 250})),
+        (topic, "paris", json.dumps(valid)),
+        (topic, "lyon", json.dumps(valid | {"station_id": "rome"})),
+        (topic, "lyon", "{not json"),
+        (topic, b"lyon", b"\xff\xfe synthetic"),
+    ]
 
 
 # ---------------------------------------------------------------------- live
@@ -170,6 +209,35 @@ def run_live(settings: Settings, client, stations, publisher, stop, raw, *, once
     return 0
 
 
+def run_sequence(settings: Settings, publisher: Publisher, stop) -> int:
+    """Rejeu des données réelles ou séquence de test ; le statut distingue fin normale et interruption."""
+    mode = settings.app_mode
+    groups = load_replay(settings.replay_data_dir) if mode == "replay" else synthetic_groups()
+    total = sum(map(len, groups))
+    LOGGER.info("%s : %d mesures, %d groupes, un groupe toutes les %d s",
+                "Rejeu hors ligne" if mode == "replay" else "Mode test synthétique",
+                total, len(groups), settings.replay_interval_seconds)
+    started_at, started = now_utc(), monotonic()
+    status = {"mode": mode, "status": "failed", "expected": total, "published": 0,
+              "started_at": utc_iso(started_at)}
+    try:
+        status["published"] = run_replay(settings, publisher, groups, stop, mode=mode)
+        complete = status["published"] == total
+        if mode == "test" and complete:
+            status["anomalies"] = publisher.publish(synthetic_anomalies(settings.kafka_measurements_topic, now_utc()))
+        status["status"] = "completed" if complete else "interrupted"
+    finally:
+        status.update(finished_at=utc_iso(now_utc()), duration_seconds=round(monotonic() - started, 1))
+        path = write_status(settings, status)
+    if status["status"] == "completed":
+        LOGGER.info("STATUT %s TERMINÉ : %d/%d publications confirmées en %.1f s (%s)", mode.upper(),
+                    status["published"], total, status["duration_seconds"], path)
+    else:
+        LOGGER.warning("STATUT %s INTERROMPU par signal : %d/%d publications confirmées (%s)", mode.upper(),
+                       status["published"], total, path)
+    return 0
+
+
 # ---------------------------------------------------------------------- main
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Producteur Kafka MeteoFlow")
@@ -177,26 +245,16 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     settings = Settings.from_env()
     configure_logging(settings.log_level)
-    if settings.app_mode not in ("replay", "live"):
-        parser.error("le producteur fonctionne en mode replay ou live")
+    if settings.app_mode == "test" and settings.is_main_project:
+        parser.error("le mode test est refusé sur l'environnement principal (projet meteoflow) ; "
+                     "utiliser un projet Compose isolé (-p)")
     stop = threading.Event()
     install_stop_handlers(stop)
     publisher = Publisher(create_producer(settings, "meteoflow-producer"),
                           settings.kafka_delivery_timeout_seconds + 5)
     try:
-        if settings.app_mode == "replay":
-            groups = load_replay(settings.replay_data_dir)
-            total = sum(map(len, groups))
-            LOGGER.info("Rejeu hors ligne : %d mesures, %d groupes, un groupe toutes les %d s",
-                        total, len(groups), settings.replay_interval_seconds)
-            started = monotonic()
-            published = run_replay(settings, publisher, groups, stop)
-            if published != total:
-                LOGGER.warning("Rejeu interrompu : %d/%d publications confirmées", published, total)
-                return 0
-            LOGGER.info("Rejeu terminé : %d/%d publications confirmées en %.1f s",
-                        published, total, monotonic() - started)
-            return 0
+        if settings.app_mode in ("replay", "test"):
+            return run_sequence(settings, publisher, stop)
         stations = read_stations(settings)
         if {station["station_id"] for station in stations} != STATION_IDS:
             raise ValueError("Référentiel de stations incomplet")

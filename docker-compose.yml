@@ -1,5 +1,13 @@
 name: meteoflow
 
+# Image Python commune ; METEOFLOW_PROJECT permet de refuser le mode test sur le projet principal.
+x-python-app: &python-app
+  image: meteoflow-python
+  build: .
+  env_file: .env
+  environment:
+    METEOFLOW_PROJECT: ${COMPOSE_PROJECT_NAME}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -71,9 +79,8 @@ services:
       retries: 20
 
   diagnostic:
+    <<: *python-app
     profiles: [diagnostic]
-    build: .
-    env_file: .env
     command: ["python", "-m", "scripts.check-infrastructure"]
     depends_on:
       postgres:
@@ -84,10 +91,7 @@ services:
         condition: service_completed_successfully
 
   batch:
-    profiles: [batch, stream]
-    image: meteoflow-python:stage06
-    build: .
-    env_file: .env
+    <<: *python-app
     command: ["python", "-m", "src.batch"]
     volumes:
       - raw_data:/app/data/raw
@@ -97,16 +101,13 @@ services:
         condition: service_healthy
 
   producer:
-    profiles: [stream]
-    image: meteoflow-python:stage06
-    build: .
-    env_file: .env
+    <<: *python-app
     command: ["python", "-m", "src.streaming.producer"]
     restart: on-failure:3
     volumes:
       - raw_data:/app/data/raw
       - ./data/replay:/app/data/replay:ro
-    depends_on: &stream-dependencies
+    depends_on:
       postgres:
         condition: service_healthy
       kafka:
@@ -117,13 +118,20 @@ services:
         condition: service_completed_successfully
 
   consumer:
-    profiles: [stream]
-    image: meteoflow-python:stage06
-    build: .
-    env_file: .env
+    <<: *python-app
     command: ["python", "-m", "src.streaming.consumer"]
     restart: unless-stopped
-    depends_on: *stream-dependencies
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      batch:
+        condition: service_completed_successfully
 
 networks:
   default:
