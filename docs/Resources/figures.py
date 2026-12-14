@@ -1,6 +1,8 @@
 """Figures MeteoFlow (SVG -> PDF via rsvg-convert)."""
 import subprocess
-OUT = '/home/claude/meteoflow/docs/latex/Resources/'
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent
 OR, ORF, ORC, TX, GR, BD, GC, RED = '#E67E22', '#B35A12', '#FDF2E7', '#333333', '#595959', '#BFBFBF', '#F7F7F7', '#C0392B'
 F = "font-family='Inter, sans-serif'"
 
@@ -36,10 +38,9 @@ def arrow(d, red=False, label=None, lx=0, ly=0, anchor='middle', col=None):
     return s
 
 def save(name, content):
-    p = OUT + name
-    open(p + '.svg', 'w').write(content)
-    subprocess.run(['rsvg-convert', '-f', 'pdf', '-o', p + '.pdf', p + '.svg'], check=True)
-    subprocess.run(['rsvg-convert', '-z', '2', '-o', '/tmp/tx/' + name + '.png', p + '.svg'], check=True)
+    p = OUT / name
+    p.with_suffix('.svg').write_text(content, encoding='utf-8')
+    subprocess.run(['rsvg-convert', '-f', 'pdf', '-o', str(p.with_suffix('.pdf')), str(p.with_suffix('.svg'))], check=True)
 
 # ------------------------------------------------------------------ logo
 def logo():

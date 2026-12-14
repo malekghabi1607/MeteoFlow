@@ -16,6 +16,73 @@ Python, Apache Kafka, PostgreSQL, Redis, Streamlit, Docker Compose, Git, GitHub 
 
 ## Cadrage
 
+**API.** [Open-Meteo](https://open-meteo.com/en/docs), gratuite et sans clé pour un usage non commercial, sans donnée personnelle (données CC BY 4.0).
+
+- Historique : API Archive `https://archive-api.open-meteo.com/v1/archive`, au pas horaire.
+- Conditions actuelles : API Forecast `https://api.open-meteo.com/v1/forecast?current=…`, au pas de 15 minutes.
+
+**Mesures.** Les trois variables suivies sont la température à 2 m (°C), l'humidité relative à 2 m (%) et la vitesse du vent à 10 m (km/h). Elles concernent Paris, Lille, Lyon, Annecy et Genève, avec des horodatages UTC.
+
+**Fréquences.**
+- Le producteur live interroge l'API toutes les 900 secondes, soit 15 minutes, au pas des valeurs actuelles.
+- Les modèles sous-jacents ne sont recalculés que toutes les une à six heures. Un appel ne garantit donc pas une mesure nouvelle, et les répétitions sont absorbées par la clé naturelle.
+- Le lot charge l'historique horaire.
+- Le rejeu hors ligne publie une heure de mesures toutes les 2 secondes.
+
+**Limites de débit.**
+- L'offre gratuite accepte 600 appels par minute, 5 000 par heure, 10 000 par jour et 300 000 par mois.
+- Une requête volumineuse compte pour plusieurs appels.
+- Chaque requête couvre les cinq villes, soit 96 requêtes HTTP par jour en flux.
+- Les erreurs 429 et 5xx sont réessayées un nombre limité de fois, avec une attente croissante.
+
+**Clé naturelle.** `(station_id, observed_at, source)` : une ville, un instant UTC, une source (`archive` pour l'historique horaire, `current` pour la collecte à 15 minutes).
+
+**Schéma relationnel** ([sql/init.sql](sql/init.sql), exécuté automatiquement à l'initialisation de PostgreSQL) :
+
+```sql
+CREATE TABLE stations (
+    station_id  TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    latitude    DOUBLE PRECISION NOT NULL CHECK (latitude BETWEEN -90 AND 90),
+    longitude   DOUBLE PRECISION NOT NULL CHECK (longitude BETWEEN -180 AND 180)
+);
+
+CREATE TABLE measurements (
+    station_id      TEXT          NOT NULL REFERENCES stations (station_id),
+    observed_at     TIMESTAMPTZ   NOT NULL,
+    source          TEXT          NOT NULL CHECK (source IN ('archive', 'current')),
+    temperature_c   NUMERIC(5, 2) CHECK (temperature_c BETWEEN -90 AND 60),
+    humidity_pct    NUMERIC(5, 2) CHECK (humidity_pct BETWEEN 0 AND 100),
+    wind_speed_kmh  NUMERIC(5, 1) CHECK (wind_speed_kmh BETWEEN 0 AND 400),
+    ingested_at     TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    CONSTRAINT measurements_pk PRIMARY KEY (station_id, observed_at, source),
+    CONSTRAINT measurements_has_value CHECK (
+        COALESCE(temperature_c, humidity_pct, wind_speed_kmh) IS NOT NULL)
+);
+CREATE INDEX measurements_observed_at_idx ON measurements (observed_at);
+
+CREATE TABLE rejects (
+    reject_id     BIGSERIAL   PRIMARY KEY,
+    station_id    TEXT,
+    observed_at   TIMESTAMPTZ,
+    reason        TEXT        NOT NULL,
+    payload       JSONB       NOT NULL,
+    payload_hash  TEXT        NOT NULL,
+    rejected_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT rejects_unique UNIQUE (payload_hash, reason)
+);
+```
+
+**Structures Redis.** Redis contient une projection reconstruisible de PostgreSQL (détail dans la section [Indicateurs Redis](#indicateurs-redis)) :
+- un Hash `meteo:latest:<ville>` pour la dernière mesure ;
+- des Hash `meteo:stats:<ville>` et `meteo:stats:global` pour les compteurs exacts et la moyenne ;
+- un Sorted Set `meteo:ranking:temp` pour le classement des températures ;
+- un Hash `meteo:meta` pour la version et les unités.
+
+**Clé Kafka.** Les messages de `meteo.measurements` (3 partitions) ont pour clé `station_id`, afin que toutes les mesures d'une ville arrivent dans la même partition et soient consommées dans leur ordre de publication.
+
+**Documentation détaillée.**
+
 - [Cadrage du projet et étude Open-Meteo](docs/PDF/01-Cadrage.pdf)
 - [Registre des décisions](docs/PDF/02-Decisions.pdf)
 - [Conception](docs/PDF/03-Conception.pdf)
@@ -24,7 +91,7 @@ Python, Apache Kafka, PostgreSQL, Redis, Streamlit, Docker Compose, Git, GitHub 
 - [Guide de démonstration hors ligne](docs/DEMONSTRATION.md)
 - [Documentation Open-Meteo](https://open-meteo.com/en/docs), [API historique](https://open-meteo.com/en/docs/historical-weather-api) et [conditions de l’offre](https://open-meteo.com/en/pricing)
 
-Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentation de référence. Le sujet officiel `sujet_projet_final V3(1).pdf` et le guide `Guide_Projet_Final_M1_IASI.pdf` sont attendus dans `docs/`.
+Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentation de référence. Le sujet officiel (`sujet_projet_final V3.pdf`) et le guide `Guide_Projet_Final_M1_IASI.pdf`, documents de l'enseignant, ne sont pas versionnés. La conformité au sujet est vérifiée dans le [rapport de validation](docs/VALIDATION.md).
 
 ## État d’avancement
 
@@ -119,7 +186,7 @@ docker compose -p meteoflow-test run --rm -T --no-deps -e APP_MODE=test producer
 4. lecture des indicateurs dans PostgreSQL et actualisation atomique de Redis par un script Lua, dont le résultat est vérifié ;
 5. commit Kafka synchrone de l'offset suivant, avec vérification du résultat.
 
-La garantie est « au moins une fois » avec une persistance idempotente, et non « exactement une fois » de bout en bout. PostgreSQL, Redis et Kafka ne partagent aucune transaction distribuée : l'ordre des étapes et l'idempotence garantissent la reprise. Un message relu après une interruption entre le commit SQL, l'actualisation Redis et le commit Kafka ne crée pas de doublon. Une erreur temporaire (PostgreSQL, commit, publication d'un rejet) est réessayée `STREAM_MAX_ATTEMPTS` fois, une erreur Redis `REDIS_MAX_ATTEMPTS` fois, avec un délai croissant. Si elle persiste, le consommateur s'arrête avec le code 1 sans valider l'offset ni lire les messages suivants ; Docker le relance (`unless-stopped`) et il reprend au dernier offset validé. Au redémarrage, il reconstruit Redis avant de reprendre la lecture. Le consommateur reste actif après la fin du rejeu.
+**Doublons et reprises après panne.** La garantie est « au moins une fois » avec une persistance idempotente, et non « exactement une fois » de bout en bout. PostgreSQL, Redis et Kafka ne partagent aucune transaction distribuée : l'ordre des étapes et l'idempotence garantissent la reprise. Un message relu après une interruption entre le commit SQL, l'actualisation Redis et le commit Kafka ne crée pas de doublon. Une erreur temporaire (PostgreSQL, commit, publication d'un rejet) est réessayée `STREAM_MAX_ATTEMPTS` fois, une erreur Redis `REDIS_MAX_ATTEMPTS` fois, avec un délai croissant. Si elle persiste, le consommateur s'arrête avec le code 1 sans valider l'offset ni lire les messages suivants ; Docker le relance (`unless-stopped`) et il reprend au dernier offset validé. Au redémarrage, il reconstruit Redis avant de reprendre la lecture. Le consommateur reste actif après la fin du rejeu.
 
 **Rejets du flux.** Un message définitivement invalide est publié dans `meteo.rejects`, jamais dans la table `rejects` du batch. Le rejet conserve le contenu original (texte UTF-8, ou base64 s'il n'est pas décodable), la clé, le motif, le topic, la partition, l'offset et la date UTC. Son identifiant stable `topic:partition:offset` sert de clé Kafka. L'offset d'origine n'est validé qu'après la confirmation du rejet ; si la publication échoue, il ne l'est pas.
 
