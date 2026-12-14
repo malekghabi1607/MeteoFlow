@@ -165,14 +165,14 @@ def sequence():
     msgs = [
         (0, 0, 'Lecture : API actuelle (live) ou fichier de rejeu (replay)', 'self'),
         (0, 1, 'meteo.measurements, clé = station_id', 'm'),
-        (2, 1, 'consume() : lot de messages', 'm'),
-        (1, 2, 'messages', 'ret'),
+        (2, 1, 'poll() : un message à la fois', 'm'),
+        (1, 2, 'message', 'ret'),
         (2, 2, 'Décodage et validation', 'self'),
-        (2, 1, 'invalide → meteo.rejects', 'red'),
-        (2, 3, 'INSERT … ON CONFLICT (1 transaction)', 'm'),
+        (2, 1, 'invalide → meteo.rejects, publication confirmée', 'red'),
+        (2, 3, 'INSERT … ON CONFLICT, transaction confirmée', 'm'),
         (2, 4, 'Lua : remplace si (horodatage, rang source) ≥', 'm'),
         (2, 4, 'Agrégats 24 h recalculés', 'm'),
-        (2, 1, "commit(offsets), après l'écriture", 'o'),
+        (2, 1, "commit synchrone de l'offset du message", 'o'),
         (5, 4, 'Lecture toutes les 5 s', 'm'),
     ]
     ys, y = [], 105
@@ -253,21 +253,21 @@ def flux_stream():
     M = X + W / 2
     b += box(X, 20, W, 56, 'Producteur', 'live : API actuelle · replay : fichier · test', stroke=TX, fs=15)
     b += box(X, 110, W, 50, 'meteo.measurements', 'clé = station_id, 3 partitions', stroke=GR, fs=15)
-    b += step(X, 195, W, 56, 1, 'Lire un lot de messages', 'consume(), offsets non validés')
+    b += step(X, 195, W, 56, 1, 'Lire un message', 'poll(), offset non validé')
     b += step(X, 285, W, 56, 2, 'Décoder et valider', 'contrat schema_version 1')
     b += step(X, 375, W, 56, 3, 'Transaction PostgreSQL', 'ON CONFLICT (station, heure, source)')
     b += step(X, 465, W, 56, 4, 'Mettre à jour Redis', 'Lua (HASH + ZSET), moyenne recalculée')
-    b += step(X, 555, W, 56, 5, 'Valider les offsets', 'commit synchrone, après l’écriture', stroke=ORF)
+    b += step(X, 555, W, 56, 5, 'Valider l’offset', 'commit synchrone, après l’écriture', stroke=ORF)
     b += box(540, 285, 190, 56, 'meteo.rejects', 'message + raison', stroke=RED, fs=14)
-    b += box(540, 420, 190, 76, 'Arrêt sans commit', 'Docker relance le service', stroke=RED, fs=14)
+    b += box(540, 420, 190, 76, 'Arrêt sans commit', 'après réessais bornés', stroke=RED, fs=14)
     b += arrow(f'M{M},76 V108') + arrow(f'M{M},160 V193')
     for y in (251, 341, 431, 521):
         b += arrow(f'M{M},{y} V{y+32}')
     b += arrow(f'M{X+W},313 H538', red=True, label='invalide', lx=495, ly=305)
     b += arrow(f'M{X+W},403 H505 V440 H538', red=True, label='échec', lx=478, ly=396)
     b += arrow(f'M{X+W},493 H505 V476 H538', red=True)
-    b += arrow(f'M{X},583 H40 V223 H{X-2}', label='lot suivant', lx=4, ly=213, anchor='start')
-    b += arrow('M635,496 V540 H748 V223 H452', red=True, label='lot relu depuis le dernier offset validé', lx=740, ly=558, anchor='end')
+    b += arrow(f'M{X},583 H40 V223 H{X-2}', label='message suivant', lx=4, ly=188, anchor='start')
+    b += arrow('M635,496 V540 H748 V223 H452', red=True, label='relance Docker : message relu depuis l’offset validé', lx=740, ly=558, anchor='end')
     save('flux-stream', svg(760, 630, b))
 
 if __name__ == '__main__':

@@ -15,7 +15,7 @@
 % =====================================================================
 \section{Décisions validées}
 % =====================================================================
-Les vingt-quatre décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
+Les quarante-huit décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
 
 \begin{cdctableau}{L{1cm}|L{3.4cm}|Y}{\thd{Réf.} & \thd{Intitulé} & \thd{Décision}}
 \id{D-01} & API & Open-Meteo \cdcligne
@@ -58,6 +58,14 @@ Les vingt-quatre décisions suivantes sont validées. Elles s'imposent à tous l
 \id{D-38} & Transactions & Une transaction PostgreSQL par ville \cdcligne
 \id{D-39} & Échecs & Poursuite des autres villes et signalement de l'échec global \cdcligne
 \id{D-40} & Jeu de simulation & Versionnement des 32 jours de données réelles et de leurs métadonnées \cdcligne
+\id{D-41} & Services de flux & Deux services Docker \fichier{producer} et \fichier{consumer}, construits sur l'image Python commune \cdcligne
+\id{D-42} & Publication & \fichier{acks=all} et producteur idempotent ; une publication n'est réussie qu'après confirmation par Kafka \cdcligne
+\id{D-43} & Consommation & Traitement message par message, dans l'ordre de chaque partition \cdcligne
+\id{D-44} & Offsets & Commit Kafka manuel et synchrone, après confirmation de la transaction PostgreSQL \cdcligne
+\id{D-45} & Échecs du flux & Réessais bornés, puis arrêt sans commit avec un code de sortie non nul \cdcligne
+\id{D-46} & Rejets du flux & Publication confirmée dans \fichier{meteo.rejects} avant le commit de l'offset d'origine \cdcligne
+\id{D-47} & Rejeu & Un rejeu complet des mesures réservées, puis arrêt du producteur \cdcligne
+\id{D-48} & Arrêt & Arrêt propre sur SIGINT et SIGTERM, avec fermeture des connexions \cdcligne
 \end{cdctableau}
 
 % =====================================================================

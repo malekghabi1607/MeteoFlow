@@ -99,7 +99,11 @@ Une heure rejetée n'est pas exclue définitivement : elle reste dans les heures
 % =====================================================================
 Le producteur publie chaque mesure dans \fichier{meteo.measurements}, avec l'identifiant de la ville comme clé (D-17). Kafka préserve l'ordre de publication dans la partition de la ville. Une réponse de l'API inexploitable part directement dans \fichier{meteo.rejects}.
 
-Le consommateur lit les messages par lots. Les messages invalides partent dans \fichier{meteo.rejects}, avec leur raison, leur topic, leur partition et leur offset, sans arrêter le traitement. Les mesures valides sont écrites dans PostgreSQL en une transaction, puis Redis est mis à jour. Les offsets ne sont validés qu'ensuite, de façon synchrone. Si une étape échoue, le consommateur s'arrête sans valider ; Docker le relance et le lot est relu depuis le dernier offset validé.
+Le producteur attend la confirmation de Kafka pour chaque publication (D-42) : une publication non confirmée n'est jamais comptée comme réussie. En mode \fichier{replay}, il publie une seule fois les 240 mesures réservées, puis s'arrête (D-47).
+
+Le consommateur traite les messages un par un, dans l'ordre de chaque partition (D-43). Un message invalide part dans \fichier{meteo.rejects} avec son contenu original, sa raison, sa clé, son topic, sa partition et son offset ; l'offset d'origine n'est validé qu'une fois ce rejet confirmé par Kafka (D-46). Une mesure valide est écrite dans PostgreSQL dans sa propre transaction, puis Redis est mis à jour. L'offset n'est validé qu'ensuite, de façon synchrone (D-44). Une erreur temporaire est retentée un nombre limité de fois ; si elle persiste, le consommateur s'arrête sans valider l'offset et sans lire les messages suivants (D-45). Docker le relance et le message est relu depuis le dernier offset validé.
+
+La garantie est donc « au moins une fois » : un message peut être relu après une panne, mais l'écriture idempotente dans PostgreSQL empêche tout doublon. Elle n'est pas « exactement une fois » de bout en bout.
 
 La figure~\ref{fig:stream} résume ce cycle.
 

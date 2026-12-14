@@ -193,15 +193,19 @@ mesures & °C, \%, km/h & \fichier{temperature\_c}, \fichier{humidity\_pct}, \fi
  "produced_at": "2026-12-14T09:16:02Z"}
 \end{code}
 
-Un message de \fichier{meteo.rejects} reprend le message d'origine avec la raison du rejet et sa position dans Kafka :
-\Needspace{7\baselineskip}
+Le consommateur rejette tout message dont un champ manque ou est inconnu, dont la clé diffère de \fichier{station\_id}, dont le contenu n'est pas du JSON UTF-8 ou dont un horodatage n'a pas de fuseau.
+
+Un message de \fichier{meteo.rejects} conserve le message d'origine à l'identique, avec la raison du rejet et sa position dans Kafka. Le contenu et la clé sont gardés en texte UTF-8, ou en base64 s'ils ne sont pas décodables (\fichier{payload\_encoding}, \fichier{key\_encoding}). L'identifiant \fichier{reject\_id}, formé du topic, de la partition et de l'offset, sert aussi de clé Kafka : un rejet republié après une relecture garde le même identifiant.
+\Needspace{8\baselineskip}
 \begin{code}
-{"schema_version": 1, "reason": "out_of_range:humidity_pct", "stage": "consumer",
- "topic": "meteo.measurements", "partition": 1, "offset": 418, "key": "lyon",
- "payload": {"station_id": "lyon", "observed_at": "2026-12-14T09:15:00Z",
-             "source": "current", "humidity_pct": 250},
- "rejected_at": "2026-12-14T09:15:04Z"}
+{"schema_version": 1, "reject_id": "meteo.measurements:0:288", "stage": "consumer",
+ "reason": "out_of_range:humidity_pct", "topic": "meteo.measurements",
+ "partition": 0, "offset": 288, "key": "lyon", "key_encoding": "utf-8",
+ "payload": "{\"schema_version\": 1, \"station_id\": \"lyon\", ...,
+             \"humidity_pct\": 250, ...}",
+ "payload_encoding": "utf-8", "rejected_at": "2026-12-14T13:51:34.227746Z"}
 \end{code}
+Une réponse de l'API inexploitable détectée par le producteur porte \fichier{stage = producer}. Elle n'a pas de position Kafka : son identifiant est \fichier{open-meteo:<ville>:<date de collecte>} et son contenu est la réponse JSON (\fichier{payload\_encoding = json}).
 
 % =====================================================================
 \section{Fichiers JSON Lines}

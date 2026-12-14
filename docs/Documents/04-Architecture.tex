@@ -45,19 +45,19 @@ PostgreSQL conserve les données de référence : ses trois tables sont créées
 \fichier{redis} & \fichier{redis:7.4-alpine} & — & — \cdcligne
 \fichier{kafka} & \fichier{apache/kafka:3.9.0} & — & — \cdcligne
 \fichier{batch} & \fichier{meteoflow} & \fichier{postgres} sain & Non \cdcligne
-\fichier{producer} & \fichier{meteoflow} & \fichier{kafka} sain & Automatique \cdcligne
-\fichier{consumer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres}, \fichier{redis} sains ; \fichier{batch} terminé & Automatique \cdcligne
+\fichier{producer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Après un échec, trois fois au plus \cdcligne
+\fichier{consumer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Automatique \cdcligne
 \fichier{dashboard} & \fichier{meteoflow} & \fichier{postgres}, \fichier{redis} sains & Automatique \cdcligne
 \end{cdctableau}
 
-Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_isready} pour PostgreSQL, \fichier{redis-cli ping} pour Redis et \fichier{kafka-broker-api-versions.sh} pour Kafka. Un service ne démarre que lorsque ses dépendances sont saines. Le redémarrage automatique (\fichier{unless-stopped}) relance le consommateur après une panne.
+Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_isready} pour PostgreSQL, \fichier{redis-cli ping} pour Redis et \fichier{kafka-broker-api-versions.sh} pour Kafka. Un service ne démarre que lorsque ses dépendances sont saines. Le redémarrage automatique (\fichier{unless-stopped}) relance le consommateur après une panne. Le producteur n'est relancé qu'après une sortie en erreur (\fichier{on-failure:3}) : un rejeu terminé n'est pas recommencé. Le batch, le producteur et le consommateur appartiennent au profil Compose \fichier{stream}, ce qui laisse le socle démarrer seul. Les deux services de flux arrêtent proprement leur traitement sur SIGINT et SIGTERM (D-48).
 
 \figurepaysage{architecture.pdf}{Architecture de MeteoFlow : lots, flux et rejets}{fig:archi}
 
 % =====================================================================
 \section{Réseau, ports et volumes}
 % =====================================================================
-Le socle publie zéro port sur l'hôte. Les services communiquent sur le réseau Docker dédié, qui permet une sortie Internet pour le futur mode réel. Le tableau de bord sera lié à la boucle locale par défaut.
+Le socle publie zéro port sur l'hôte. Les services communiquent sur le réseau Docker dédié, qui permet une sortie Internet pour le mode réel. Ce réseau porte le nom du projet Compose (\fichier{meteoflow\_network} par défaut) : un projet de test lancé sous un autre nom dispose de ses propres réseau et volumes. Le tableau de bord sera lié à la boucle locale par défaut.
 \begin{code}
 ports
   127.0.0.1:8501      futur tableau de bord Streamlit (DASHBOARD_PORT)
@@ -83,20 +83,23 @@ topics
 producteur
   acks = all
   enable.idempotence = true
+  delivery.timeout.ms = 30000         (KAFKA_DELIVERY_TIMEOUT_SECONDS)
 
 consommateur
-  group.id = meteo-consumer
+  group.id = meteo-consumer           (KAFKA_CONSUMER_GROUP)
   enable.auto.commit = false          (validation manuelle, après l'écriture)
-  auto.offset.reset = earliest
+  enable.auto.offset.store = false
+  auto.offset.reset = earliest        (nouveau groupe)
+  commit synchrone de l'offset + 1, résultat vérifié
 \end{code}
 La clé par ville place toutes les mesures d'une ville dans la même partition, où Kafka préserve leur ordre de publication. Les traitements utilisent l'horodatage météo pour gérer les mesures tardives. Le contenu des messages (version du schéma, source, mode) est décrit dans le document 05.
 
 % =====================================================================
-\section{Séquence d'un lot de messages}
+\section{Séquence du traitement d'un message}
 % =====================================================================
-La figure~\ref{fig:sequence} détaille les échanges entre les composants pendant le traitement d'un lot de messages. L'ordre des étapes 7 à 10 est essentiel : l'offset n'est validé qu'après l'écriture dans PostgreSQL et la mise à jour de Redis.
+La figure~\ref{fig:sequence} détaille les échanges entre les composants pendant le traitement d'un message. L'ordre des étapes 7 à 10 est essentiel : l'offset n'est validé qu'après l'écriture dans PostgreSQL et la mise à jour de Redis.
 
-\figurepaysage{sequence-flux.pdf}{Diagramme de séquence du traitement d'un lot de messages}{fig:sequence}
+\figurepaysage{sequence-flux.pdf}{Diagramme de séquence du traitement d'un message}{fig:sequence}
 
 % =====================================================================
 \section{Arborescence du dépôt}
