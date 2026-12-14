@@ -33,16 +33,23 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 - Étape 04 — socle Python 3.12, PostgreSQL 16, Kafka KRaft et Redis 7.4.
 - Étape 05 — batch Open-Meteo, archive JSONL et jeu de simulation versionné.
 - Étape 06 — producteur et consommateur Kafka, rejeu hors ligne et collecte live.
+- Étape 07 — indicateurs Redis projetés depuis PostgreSQL, mode test isolé.
 
-Les indicateurs Redis (étape 07) et le tableau de bord restent à réaliser. [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
+Le tableau de bord Streamlit reste à réaliser. [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
 
-## Démarrer le socle technique
+## Démarrer MeteoFlow
 
 1. Copier `.env.example` vers `.env` et définir un mot de passe PostgreSQL local. Le fichier `.env` est ignoré par Git.
-2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --wait`. PostgreSQL, Kafka et Redis démarrent sur un réseau Docker dédié. Le service `kafka-init` crée et contrôle les deux topics, puis s’arrête.
+2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --build`. Cette commande standard démarre tout le pipeline : PostgreSQL, Kafka et Redis, la création des topics par `kafka-init`, le batch, puis le consommateur et le producteur en mode `replay`.
 3. Exécuter `docker compose run --rm --build diagnostic` pour vérifier la connexion aux trois services.
 
-La première installation requiert Internet pour les images et les dépendances. Une fois les images construites et la configuration locale préparée, le socle démarre hors ligne avec `docker compose up -d --wait --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte.
+Pour démarrer uniquement l'infrastructure, sans batch ni rejeu :
+
+```powershell
+docker compose up -d --wait postgres kafka kafka-init redis
+```
+
+La première installation requiert Internet pour les images et les dépendances, construites sous le nom stable `meteoflow-python`. Le pipeline démarre ensuite hors ligne avec `docker compose up -d --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte. Le réseau Docker porte le nom du projet Compose (`meteoflow_network` par défaut), ce qui permet de lancer un projet de test isolé avec `-p`.
 
 PostgreSQL exécute [sql/init.sql](sql/init.sql) automatiquement lors de l’initialisation d’un volume vide. Un volume existant conserve ses données et requiert une intervention explicite pour toute évolution du schéma.
 
@@ -75,19 +82,26 @@ Exécuter `tests/integration/test_batch_storage.py` sur une base PostgreSQL de t
 
 ## Traitement en flux
 
-Les services `producer` et `consumer` utilisent l'image Python commune et appartiennent au profil Compose `stream`, avec le batch dont ils attendent la fin. Ils attendent aussi PostgreSQL et Kafka sains et la création des topics. Le socle seul (`docker compose up -d --wait`) ne lance donc aucun rejeu.
+Les services `producer` et `consumer` utilisent l'image Python commune. Ils attendent PostgreSQL et Kafka sains, la création des topics et la fin du batch ; le consommateur attend aussi Redis.
 
 ```powershell
-docker compose --profile stream up -d --build
+docker compose up -d --build
 docker compose logs -f producer consumer
 ```
 
-**Mode `replay` (par défaut, hors ligne).** Le producteur lit uniquement `data/replay/`. Il contrôle les empreintes SHA-256 du manifeste et vérifie que les 240 mesures réservées correspondent exactement aux réponses originales d'Open-Meteo Archive. Il publie ensuite 48 groupes horaires de cinq villes, un groupe toutes les 2 secondes, avec les valeurs et horodatages d'origine (`source=archive`, `mode=replay`), sans interpolation. Il s'arrête après confirmation des 240 publications. Il n'est relancé qu'après une sortie en erreur (`on-failure:3`) : un rejeu réussi n'est pas recommencé. Pour rejouer volontairement : `docker compose --profile stream up -d producer`.
+**Mode `replay` (par défaut, hors ligne).** Le producteur lit uniquement `data/replay/`. Il contrôle les empreintes SHA-256 du manifeste et vérifie que les 240 mesures réservées correspondent exactement aux réponses originales d'Open-Meteo Archive. Il publie ensuite 48 groupes horaires de cinq villes, un groupe toutes les 2 secondes, avec les valeurs et horodatages d'origine (`source=archive`, `mode=replay`), sans interpolation. Il s'arrête après confirmation des 240 publications. Il n'est relancé qu'après une sortie en erreur (`on-failure:3`) : un rejeu réussi n'est pas recommencé. Pour rejouer volontairement : `docker compose up -d producer`. Un arrêt par signal retourne aussi le code 0, mais le journal et le fichier `data/raw/producer-replay-status.json` du volume `raw_data` distinguent `completed` de `interrupted`.
 
 **Mode `live`.** Le producteur interroge Open-Meteo Forecast (conditions actuelles en °C, %, km/h) pour les cinq villes, au démarrage puis toutes les 900 secondes. Il utilise l'horodatage fourni par l'API (`source=current`, `mode=live`). Les appels HTTP sont réessayés un nombre limité de fois ; une ville en échec n'empêche pas la publication des autres. Chaque réponse brute est conservée dans `data/raw/current-*.jsonl`, et une réponse inexploitable est publiée dans `meteo.rejects`.
 
 ```powershell
-docker compose --profile stream run --rm -T -e APP_MODE=live producer python -m src.streaming.producer --once
+docker compose run --rm -T -e APP_MODE=live producer python -m src.streaming.producer --once
+```
+
+**Mode `test`.** Le producteur publie 24 groupes de mesures synthétiques reproductibles, datées du 1er janvier 2000 (`source=current`, `mode=test`), puis cinq messages volontairement invalides destinés à `meteo.rejects`. Ce mode est refusé (code 2) sur le projet Compose principal `meteoflow`, et le consommateur de ce projet rejette tout message `mode=test` (`test_mode_forbidden`). Les données synthétiques ne peuvent donc entrer que dans un projet isolé.
+
+```powershell
+docker compose -p meteoflow-test up -d
+docker compose -p meteoflow-test run --rm -T --no-deps -e APP_MODE=test producer
 ```
 
 **Publication.** Le producteur utilise `acks=all` et `enable.idempotence=true`, sur le topic `meteo.measurements` (3 partitions) avec la clé `station_id`. Une publication n'est comptée qu'après son rapport de livraison (`poll` et `flush`) ; un message non confirmé est une erreur.
@@ -96,30 +110,57 @@ docker compose --profile stream run --rm -T -e APP_MODE=live producer python -m 
 
 1. décodage UTF-8 et validation du JSON ;
 2. contrôle du schéma, de la clé, des champs et des horodatages UTC ;
-3. `INSERT ... ON CONFLICT DO UPDATE` sur la clé `(station_id, observed_at, source)` dans une transaction dédiée, sans réécrire une ligne inchangée ;
-4. commit Kafka synchrone de l'offset suivant, après confirmation de la transaction, avec vérification du résultat.
+3. `INSERT ... ON CONFLICT DO UPDATE` sur la clé `(station_id, observed_at, source)` dans une transaction dédiée et confirmée, sans réécrire une ligne inchangée ;
+4. lecture des indicateurs dans PostgreSQL et actualisation atomique de Redis par un script Lua, dont le résultat est vérifié ;
+5. commit Kafka synchrone de l'offset suivant, avec vérification du résultat.
 
-La garantie est « au moins une fois » avec une persistance idempotente, et non « exactement une fois » de bout en bout. Un message relu après une interruption entre le commit SQL et le commit Kafka ne crée pas de doublon. Une erreur temporaire (PostgreSQL, commit, publication d'un rejet) est réessayée `STREAM_MAX_ATTEMPTS` fois avec un délai croissant. Si elle persiste, le consommateur s'arrête avec le code 1 sans valider l'offset ni lire les messages suivants ; Docker le relance (`unless-stopped`) et il reprend au dernier offset validé. Le consommateur reste actif après la fin du rejeu. L'intégration de Redis s'insérera à l'étape 07, avant la validation de l'offset.
+La garantie est « au moins une fois » avec une persistance idempotente, et non « exactement une fois » de bout en bout. PostgreSQL, Redis et Kafka ne partagent aucune transaction distribuée : l'ordre des étapes et l'idempotence garantissent la reprise. Un message relu après une interruption entre le commit SQL, l'actualisation Redis et le commit Kafka ne crée pas de doublon. Une erreur temporaire (PostgreSQL, commit, publication d'un rejet) est réessayée `STREAM_MAX_ATTEMPTS` fois, une erreur Redis `REDIS_MAX_ATTEMPTS` fois, avec un délai croissant. Si elle persiste, le consommateur s'arrête avec le code 1 sans valider l'offset ni lire les messages suivants ; Docker le relance (`unless-stopped`) et il reprend au dernier offset validé. Au redémarrage, il reconstruit Redis avant de reprendre la lecture. Le consommateur reste actif après la fin du rejeu.
 
 **Rejets du flux.** Un message définitivement invalide est publié dans `meteo.rejects`, jamais dans la table `rejects` du batch. Le rejet conserve le contenu original (texte UTF-8, ou base64 s'il n'est pas décodable), la clé, le motif, le topic, la partition, l'offset et la date UTC. Son identifiant stable `topic:partition:offset` sert de clé Kafka. L'offset d'origine n'est validé qu'après la confirmation du rejet ; si la publication échoue, il ne l'est pas.
 
-**Arrêt.** SIGINT et SIGTERM déclenchent un arrêt propre. Le producteur termine le groupe en cours et vide les publications en attente ; le consommateur termine le message en cours. Les connexions Kafka et PostgreSQL sont ensuite fermées.
+**Arrêt.** SIGINT et SIGTERM déclenchent un arrêt propre. Le producteur termine le groupe en cours et vide les publications en attente ; le consommateur termine le message en cours. Les connexions Kafka, PostgreSQL et Redis sont ensuite fermées.
+
+## Indicateurs Redis
+
+Redis est une projection reconstruisible de PostgreSQL, qui reste la source de vérité. Aucune clé n'expire et aucune table PostgreSQL n'a été ajoutée. Toutes les clés commencent par `REDIS_KEY_PREFIX` (`meteo`).
+
+| Clé | Type | Contenu |
+|---|---|---|
+| `meteo:latest:<ville>` | Hash | dernière mesure : `station_id`, `name`, `observed_at` (UTC), `observed_epoch`, `source`, `source_rank`, `temperature_c`, `humidity_pct`, `wind_speed_kmh`, `updated_at` |
+| `meteo:stats:<ville>` | Hash | `measurement_count`, nombre exact de mesures de la ville |
+| `meteo:ranking:temp` | Sorted Set | ville → température de sa dernière mesure |
+| `meteo:stats:global` | Hash | `measurement_count` (mesures distinctes), `average_latest_temperature_c`, `temperature_station_count` |
+| `meteo:meta` | Hash | `version`, `updated_at`, `rebuilt_at`, `schema_version` et unités (`°C`, `%`, `km/h`) |
+
+**Calculs.** Une seule requête SQL lit tous les indicateurs dans un même instantané PostgreSQL. La dernière mesure d'une ville suit l'horodatage décroissant puis la priorité de `current` (rang 2) sur `archive` (rang 1). Les compteurs sont des `count(*)` exacts, jamais incrémentés. La moyenne porte sur les dernières températures disponibles des villes, arrondie à 0,01 °C. Une valeur absente n'est pas écrite : le champ manque et la ville sort du classement, sans valeur nulle fictive.
+
+**Script Lua.** Un seul script contrôle toutes ses entrées avant la première écriture, puis met à jour les Hash, le Sorted Set et les compteurs. Aucune autre commande Redis ne s'intercale. En mise à jour, une mesure plus ancienne ne remplace pas la dernière mesure, et `archive` ne remplace pas `current` au même horodatage. Une correction de la même clé est répercutée.
+
+**Projection périmée.** Chaque écriture Redis a lieu sous un verrou consultatif PostgreSQL (`pg_advisory_lock`), après une lecture faite sous ce verrou. Elle porte comme version la position WAL de PostgreSQL, qui ne fait qu'augmenter. Le script refuse une mise à jour dont la version est inférieure à celle déjà stockée. Une reconstruction lancée pendant que le consommateur tourne est donc sérialisée avec lui et ne remplace pas des données plus récentes. Cette version déploie un seul consommateur métier, et seul ce cas a été testé.
+
+**Reconstruction.** Le consommateur reconstruit Redis au démarrage, avant de lire Kafka. La commande manuelle réécrit uniquement les clés `meteo:*` connues, sans `FLUSHALL`. Elle peut être lancée à tout moment : PostgreSQL et Redis doivent être joignables, et elle attend au plus 30 s le verrou.
+
+```powershell
+docker compose run --rm -T --no-deps consumer python -m src.streaming.indicators
+```
+
+**Échecs.** Si Redis échoue après la transaction PostgreSQL, l'actualisation est réessayée `REDIS_MAX_ATTEMPTS` fois (délai `REDIS_TIMEOUT_SECONDS` par commande). Ensuite, le consommateur s'arrête avec le code 1 sans valider l'offset. À son redémarrage, il reconstruit Redis depuis PostgreSQL, puis relit le message sans créer de doublon.
 
 ### Contrôles réalisés
 
-Les contrôles suivants ont été exécutés dans des projets Compose isolés (`-p meteoflow-s06`). Le réseau porte le nom du projet, ce qui préserve les volumes principaux.
+Les contrôles des étapes 06 et 07 ont été exécutés dans des projets Compose isolés (`-p meteoflow-s06`, `-p meteoflow-s07`), sans lancer de rejeu dans l'environnement principal.
 
 ```powershell
-docker compose -p meteoflow-s06 up -d --wait
-docker compose -p meteoflow-s06 run --rm -T batch
-docker compose -p meteoflow-s06 run --rm -T -v "${PWD}/tests:/app/tests:ro" batch python -m pytest -p no:cacheprovider tests
-docker compose -p meteoflow-s06 --profile stream up -d
-docker compose -p meteoflow-s06 --profile stream down -v
+docker compose -p meteoflow-s07 up -d --wait postgres kafka kafka-init redis
+docker compose -p meteoflow-s07 run --rm -T batch
+docker compose -p meteoflow-s07 run --rm -T -v "${PWD}/tests:/app/tests:ro" batch python -m pytest -p no:cacheprovider tests
+docker compose -p meteoflow-s07 up -d
+docker compose -p meteoflow-s07 down -v
 ```
 
 | Contrôle | Résultat |
 |---|---|
-| Tests automatisés | 45 réussis (unitaires et intégration Kafka/PostgreSQL réels) |
+| Tests automatisés | 59 réussis (unitaires et intégration Kafka, PostgreSQL et Redis réels) |
 | Premier rejeu | 240/240 publications confirmées en 94,0 s ; 3 600 → 3 840 mesures, 768 par ville, aucun doublon, aucun rejet, retard nul sur les 3 partitions |
 | Second rejeu | 240 messages relus, 240 `unchanged`, toujours 3 840 mesures distinctes |
 | Panne PostgreSQL | 5 tentatives, arrêt avec le code 1, offsets inchangés, relance Docker puis reprise jusqu'à un retard nul |
@@ -127,6 +168,12 @@ docker compose -p meteoflow-s06 --profile stream down -v
 | Rejeu sans Internet | réseau Docker `internal`, volumes vides : batch 3 600, rejeu 240/240, 3 840 mesures |
 | Cycle live réel | 5 villes collectées et confirmées ; une seconde collecte du même quart d'heure ne modifie rien |
 | Arrêt propre | SIGINT sur le producteur et SIGTERM sur le consommateur : code 0, aucun message en attente |
+| Initialisation Redis | 3 600 mesures, 720 par ville, 5 dernières mesures, 5 villes classées, identiques aux requêtes SQL |
+| Rejeux avec Redis | premier rejeu : PostgreSQL et Redis à 3 840, 768 par ville ; second rejeu : 240 `unchanged`, toujours 3 840 |
+| Panne Redis | mesure écrite dans PostgreSQL, 5 tentatives Redis, code 1, offsets non validés ; après restauration, reconstruction puis relecture sans doublon |
+| Reconstruction | 13 clés `meteo:*` supprimées puis reconstruites à l'identique, autres clés intactes, aucune expiration |
+| Mode test | refusé (code 2) sur le projet principal ; dans un projet isolé, 120 mesures et 5 rejets confirmés |
+| Démarrage standard hors ligne | `docker compose up -d` sur un réseau sans Internet : 3 600 → 3 840 dans PostgreSQL et Redis |
 
 ## Répartition du travail
 

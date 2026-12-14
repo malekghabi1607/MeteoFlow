@@ -170,8 +170,8 @@ def sequence():
         (2, 2, 'Décodage et validation', 'self'),
         (2, 1, 'invalide → meteo.rejects, publication confirmée', 'red'),
         (2, 3, 'INSERT … ON CONFLICT, transaction confirmée', 'm'),
-        (2, 4, 'Lua : remplace si (horodatage, rang source) ≥', 'm'),
-        (2, 4, 'Agrégats 24 h recalculés', 'm'),
+        (2, 3, 'Indicateurs relus (1 requête, verrou)', 'm'),
+        (2, 4, 'Lua atomique : dernière mesure, compteurs', 'm'),
         (2, 1, "commit synchrone de l'offset du message", 'o'),
         (5, 4, 'Lecture toutes les 5 s', 'm'),
     ]
@@ -256,7 +256,7 @@ def flux_stream():
     b += step(X, 195, W, 56, 1, 'Lire un message', 'poll(), offset non validé')
     b += step(X, 285, W, 56, 2, 'Décoder et valider', 'contrat schema_version 1')
     b += step(X, 375, W, 56, 3, 'Transaction PostgreSQL', 'ON CONFLICT (station, heure, source)')
-    b += step(X, 465, W, 56, 4, 'Mettre à jour Redis', 'Lua (HASH + ZSET), moyenne recalculée')
+    b += step(X, 465, W, 56, 4, 'Mettre à jour Redis', 'indicateurs relus dans PostgreSQL, script Lua')
     b += step(X, 555, W, 56, 5, 'Valider l’offset', 'commit synchrone, après l’écriture', stroke=ORF)
     b += box(540, 285, 190, 56, 'meteo.rejects', 'message + raison', stroke=RED, fs=14)
     b += box(540, 420, 190, 76, 'Arrêt sans commit', 'après réessais bornés', stroke=RED, fs=14)

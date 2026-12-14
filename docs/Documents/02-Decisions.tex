@@ -15,7 +15,7 @@
 % =====================================================================
 \section{Décisions validées}
 % =====================================================================
-Les quarante-huit décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
+Les cinquante-six décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
 
 \begin{cdctableau}{L{1cm}|L{3.4cm}|Y}{\thd{Réf.} & \thd{Intitulé} & \thd{Décision}}
 \id{D-01} & API & Open-Meteo \cdcligne
@@ -66,6 +66,14 @@ Les quarante-huit décisions suivantes sont validées. Elles s'imposent à tous 
 \id{D-46} & Rejets du flux & Publication confirmée dans \fichier{meteo.rejects} avant le commit de l'offset d'origine \cdcligne
 \id{D-47} & Rejeu & Un rejeu complet des mesures réservées, puis arrêt du producteur \cdcligne
 \id{D-48} & Arrêt & Arrêt propre sur SIGINT et SIGTERM, avec fermeture des connexions \cdcligne
+\id{D-49} & Initialisation Redis & Indicateurs Redis initialisés depuis PostgreSQL au démarrage du consommateur, avant la lecture de Kafka \cdcligne
+\id{D-50} & Mise à jour Redis & Script Lua atomique pour la dernière mesure, le classement et les indicateurs \cdcligne
+\id{D-51} & Dernière mesure & Horodatage le plus récent, puis priorité à \fichier{current} sur \fichier{archive} \cdcligne
+\id{D-52} & Comptage & Nombre exact de mesures calculé depuis PostgreSQL, jamais incrémenté \cdcligne
+\id{D-53} & Moyenne & Moyenne des dernières températures disponibles des villes \cdcligne
+\id{D-54} & Expiration & Aucune expiration automatique des clés Redis \cdcligne
+\id{D-55} & Échecs Redis & Réessais bornés, puis arrêt sans commit Kafka \cdcligne
+\id{D-56} & Reconstruction & Commande de reconstruction depuis PostgreSQL et initialisation au démarrage \cdcligne
 \end{cdctableau}
 
 % =====================================================================

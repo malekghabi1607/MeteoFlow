@@ -147,12 +147,14 @@ rejects & rejected\_at & TIMESTAMPTZ & Date du rejet \cdcligne
 % =====================================================================
 \section{Structures Redis}
 % =====================================================================
-Redis contient les indicateurs fixés par D-19 et D-20 :
+Redis contient les indicateurs fixés par D-19, D-20 et D-49 à D-56. C'est une projection de PostgreSQL, reconstruisible à tout moment. Aucune clé n'expire (D-54).
 
 \begin{cdctableau}{L{4cm}|L{1.8cm}|Y}{\thd{Clé} & \thd{Type} & \thd{Contenu}}
-\fichier{meteo:latest:<ville>} & Hash & Dernière mesure retenue : horodatage, source, rang de la source, température, humidité, vent \cdcligne
+\fichier{meteo:latest:<ville>} & Hash & Dernière mesure retenue : identifiant et nom, horodatage UTC, source et rang, température (°C), humidité (\%), vent (km/h) \cdcligne
+\fichier{meteo:stats:<ville>} & Hash & Nombre exact de mesures de la ville (D-52) \cdcligne
 \fichier{meteo:ranking:temp} & Sorted Set & Ville → température de la mesure retenue (classement) \cdcligne
-\fichier{meteo:stats:<ville>} & Hash & Température moyenne sur 24 h et nombre de mesures uniques en base \cdcligne
+\fichier{meteo:stats:global} & Hash & Nombre exact de mesures distinctes, moyenne des dernières températures disponibles (D-53) et nombre de villes concernées \cdcligne
+\fichier{meteo:meta} & Hash & Version de la projection, dates de mise à jour et de reconstruction, unités \cdcligne
 \end{cdctableau}
 
 \subsection{Règles de mise à jour}
@@ -163,10 +165,10 @@ La dernière mesure d'une ville est remplacée selon l'ordre (horodatage, rang d
   \item une mesure plus ancienne, ou de rang inférieur à horodatage égal, est ignorée ;
   \item si la mesure retenue n'a pas de température, la ville est retirée du classement.
 \end{itemize}
-Le Hash et le Sorted Set sont modifiés par un seul script Lua, donc toujours ensemble. Les statistiques ne sont jamais incrémentées : elles sont recalculées depuis PostgreSQL et écrasées, si bien qu'un rejeu ne fait pas varier le nombre de mesures.
+Les Hash et le Sorted Set sont modifiés par un seul script Lua (D-50), donc toujours ensemble. Le script contrôle toutes ses entrées avant la première écriture. Une valeur absente n'est pas écrite : la ville sort alors du classement, sans valeur nulle fictive. Les compteurs et la moyenne ne sont jamais incrémentés : ils sont recalculés depuis PostgreSQL et écrasés, si bien qu'un rejeu ne fait pas varier le nombre de mesures.
 
 \begin{encadre}[Cohérence avec PostgreSQL]
-Redis n'est écrit qu'après la validation de la transaction PostgreSQL, avec les valeurs qui viennent d'y être enregistrées. Au démarrage, le consommateur reconstruit Redis depuis PostgreSQL avec la même règle :
+Redis n'est écrit qu'après la validation de la transaction PostgreSQL. Les indicateurs sont relus par une seule requête, donc dans un même instantané, sous un verrou consultatif PostgreSQL qui sérialise toutes les écritures de la projection. Chaque projection porte comme version la position WAL de PostgreSQL, croissante ; le script refuse une version plus ancienne que celle déjà stockée. Au démarrage (D-49) et par la commande \fichier{python -m src.streaming.indicators} (D-56), Redis est reconstruit avec la même règle :
 \fichier{DISTINCT ON (station\_id) … ORDER BY station\_id, observed\_at DESC, rang DESC}.
 \end{encadre}
 
