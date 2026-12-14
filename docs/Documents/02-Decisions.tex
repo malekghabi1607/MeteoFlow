@@ -52,6 +52,12 @@ Les vingt-quatre décisions suivantes sont validées. Elles s'imposent à tous l
 \id{D-32} & Initialisation PostgreSQL & Création automatique des tables et des cinq stations au premier démarrage d'un volume vide \cdcligne
 \id{D-33} & Initialisation Kafka & Création et vérification explicites des topics avant les services applicatifs \cdcligne
 \id{D-34} & Dépendances & Versions fixées après résolution dans Python 3.12 \cdcligne
+\id{D-35} & Collecte initiale & Une requête Archive par ville sur 32 jours, hors vérifications de disponibilité, réessais et reprises \cdcligne
+\id{D-36} & Archive brute & Un fichier JSON Lines dans \fichier{data/raw/} par exécution du batch \cdcligne
+\id{D-37} & Écritures & Insertion groupée et paramétrée avec \fichier{ON CONFLICT DO UPDATE} \cdcligne
+\id{D-38} & Transactions & Une transaction PostgreSQL par ville \cdcligne
+\id{D-39} & Échecs & Poursuite des autres villes et signalement de l'échec global \cdcligne
+\id{D-40} & Jeu de simulation & Versionnement des 32 jours de données réelles et de leurs métadonnées \cdcligne
 \end{cdctableau}
 
 % =====================================================================

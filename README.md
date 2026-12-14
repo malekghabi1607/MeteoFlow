@@ -31,8 +31,9 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 - Étapes 01 et 02 — cadrage et conception documentés.
 - Étape 03 — décisions clôturées, dossiers techniques et fichiers de préparation disponibles.
 - Étape 04 — socle Python 3.12, PostgreSQL 16, Kafka KRaft et Redis 7.4.
+- Étape 05 — batch Open-Meteo, archive JSONL et jeu de simulation versionné.
 
-Le pipeline applicatif et le jeu de rejeu restent à réaliser. [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
+Le streaming, les indicateurs Redis et le tableau de bord restent à réaliser. [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
 
 ## Démarrer le socle technique
 
@@ -47,8 +48,29 @@ PostgreSQL exécute [sql/init.sql](sql/init.sql) automatiquement lors de l’ini
 Pour les tests sous PowerShell, monter le dossier de tests dans le conteneur de diagnostic.
 
 ```powershell
-docker compose run --rm -v "${PWD}/tests:/app/tests:ro" diagnostic python -m pytest -p no:cacheprovider
+docker compose run --rm --build -v "${PWD}/tests:/app/tests:ro" batch python -m pytest -p no:cacheprovider tests/unit tests/integration/test_infrastructure.py
 ```
+
+## Traitement par lots
+
+Le [manifeste](data/replay/manifest.json) décrit **3 840 mesures horaires réelles** du **12 novembre au 13 décembre 2026 UTC**, dont **3 600 mesures initiales** jusqu'au 11 décembre inclus et **240 mesures réservées au rejeu** les 12 et 13 décembre. Les réponses d'origine et le fichier de rejeu sont accompagnés de leurs empreintes SHA-256. Données météo fournies par [Open-Meteo](https://open-meteo.com/) sous [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Le fichier de rejeu extrait les deux derniers jours et normalise les dates en UTC.
+
+```powershell
+docker compose build batch
+docker compose run --rm -T batch
+```
+
+Avec `APP_MODE=replay` (par défaut), le service charge le jeu local hors ligne et réserve les deux derniers jours au futur producteur Kafka. Chaque exécution conserve un fichier JSONL dans le volume local `raw_data`, monté sur `/app/data/raw`.
+
+En mode réel, la commande suivante fixe la date de fin. Sans `--end-date`, le batch recherche le dernier jour UTC complet commun aux cinq villes.
+
+```powershell
+docker compose run --rm -T -e APP_MODE=live batch python -m src.batch live --end-date 2026-12-13
+```
+
+Le traitement vérifie le dernier horodatage et les trous par station pour la source `archive`. Il redemande les journées nécessaires, y compris celles d'une mesure précédemment rejetée. Les écritures et les rejets sont traités dans une transaction par ville. Une relance avec les mêmes valeurs ne modifie pas les lignes existantes. En cas d'échec, les autres villes sont traitées et le service retourne un code non nul.
+
+Exécuter `tests/integration/test_batch_storage.py` sur une base PostgreSQL de test isolée.
 
 ## Répartition du travail
 
