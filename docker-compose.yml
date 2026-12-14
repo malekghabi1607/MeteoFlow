@@ -83,6 +83,19 @@ services:
       kafka-init:
         condition: service_completed_successfully
 
+  batch:
+    profiles: [batch]
+    image: meteoflow-python:stage05
+    build: .
+    env_file: .env
+    command: ["python", "-m", "src.batch"]
+    volumes:
+      - raw_data:/app/data/raw
+      - ./data/replay:/app/data/replay:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 networks:
   default:
     name: meteoflow_network
@@ -91,3 +104,4 @@ volumes:
   postgres_data:
   kafka_data:
   redis_data:
+  raw_data:

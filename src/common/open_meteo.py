@@ -24,16 +24,16 @@ class OpenMeteoClient:
         self.session = session
         self.sleeper = sleeper
 
-    def archive(self, latitude: float, longitude: float, start: date, end: date) -> dict:
+    def archive(self, latitude: float, longitude: float, start: date, end: date, *, validate=True) -> dict:
         if start > end:
             raise ValueError("Période d'archive inversée")
-        return self._get(self.settings.archive_url, latitude, longitude, "hourly",
+        return self._get(self.settings.archive_url, latitude, longitude, "hourly", validate=validate,
                          start_date=start.isoformat(), end_date=end.isoformat())
 
     def current(self, latitude: float, longitude: float) -> dict:
         return self._get(self.settings.forecast_url, latitude, longitude, "current")
 
-    def _get(self, url, latitude, longitude, section, **extra):
+    def _get(self, url, latitude, longitude, section, *, validate=True, **extra):
         params = dict(
             latitude=latitude, longitude=longitude, timezone="GMT", timeformat="iso8601",
             temperature_unit="celsius", wind_speed_unit="kmh",
@@ -57,7 +57,8 @@ class OpenMeteoClient:
                             payload = response.json()
                         except ValueError:
                             raise OpenMeteoError("Open-Meteo : JSON invalide") from None
-                        _check_payload(payload, section)
+                        if validate:
+                            _check_payload(payload, section)
                         return payload
             except (requests.Timeout, requests.ConnectionError) as error:
                 reason = type(error).__name__

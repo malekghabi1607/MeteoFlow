@@ -1,0 +1,49 @@
+from datetime import UTC, datetime, timedelta
+
+from src.batch.__main__ import process
+from src.batch.store import missing_hours, store_station
+from src.common.config import Settings
+from src.common.models import Measurement
+from src.storage.postgres import connect
+
+
+def measurement(station, stamp, temperature=12):
+    return Measurement(station, stamp, temperature, 55, 10, "archive")
+
+
+def test_upsert_and_gap_recovery():
+    first = datetime(1801, 1, 1, tzinfo=UTC)
+    middle = first + timedelta(hours=1)
+    last = first + timedelta(hours=2)
+    with connect(Settings.from_env()) as db:
+        try:
+            db.execute("SELECT 1")
+            initial = [measurement("paris", t) for t in (first, last)]
+            assert store_station(db, initial, []) == (2, 0, 0)
+            assert store_station(db, initial, []) == (0, 0, 2)
+            assert missing_hours(db, "paris", [first, middle, last]) == [middle]
+            assert store_station(db, [measurement("paris", middle), measurement("paris", first, 13)], []) == (1, 1, 0)
+            assert missing_hours(db, "paris", [first, middle, last]) == []
+            assert db.execute("SELECT temperature_c FROM measurements WHERE station_id = %s AND observed_at = %s",
+                              ("paris", first)).fetchone() == (13,)
+        finally:
+            db.rollback()
+
+
+def test_failed_city_rolls_back_and_next_city_continues():
+    stamp = datetime(1802, 1, 1, tzinfo=UTC)
+    second = stamp + timedelta(hours=1)
+    with connect(Settings.from_env()) as db:
+        try:
+            db.execute("SELECT 1")
+            def fetch(station):
+                return {
+                    stamp: measurement(station, stamp),
+                    second: measurement(station, second, 70 if station == "paris" else 10),
+                }, []
+
+            assert process(db, ["paris", "lille"], [stamp, second], fetch) == 1
+            assert missing_hours(db, "paris", [stamp, second]) == [stamp, second]
+            assert missing_hours(db, "lille", [stamp, second]) == []
+        finally:
+            db.rollback()
