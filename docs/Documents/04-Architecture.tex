@@ -71,6 +71,9 @@ dossier versionné
   data/replay/        fichier de rejeu (données réelles), lu par batch et producer
 \end{code}
 
+\subsection*{Démonstration hors ligne}
+La démonstration utilise un projet Compose distinct, \fichier{meteoflow-demo} (D-68), et la surcharge \fichier{docker-compose.demo.yml}. Tous les services y sont reliés à un réseau interne, sans sortie Internet. Docker Desktop ne publiant aucun port sur un tel réseau, un relais TCP, le service \fichier{access}, rejoint aussi un réseau d'accès et porte seul le port local. Il ne transmet que vers \fichier{dashboard:8501} ; au démarrage, il supprime sa route par défaut puis abandonne ses privilèges. Les scripts de \fichier{scripts/demo/} préparent les images, démarrent sans téléchargement, vérifient les résultats, arrêtent et réinitialisent ce seul projet (D-69 à D-73). Le guide \fichier{docs/DEMONSTRATION.md} décrit la procédure (D-74).
+
 % =====================================================================
 \section{Paramètres Kafka}
 % =====================================================================

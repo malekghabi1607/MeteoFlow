@@ -21,6 +21,7 @@ Python, Apache Kafka, PostgreSQL, Redis, Streamlit, Docker Compose, Git, GitHub 
 - [Conception](docs/PDF/03-Conception.pdf)
 - [Architecture](docs/PDF/04-Architecture.pdf)
 - [Modèle de données](docs/PDF/05-Modele-Donnees.pdf)
+- [Guide de démonstration hors ligne](docs/DEMONSTRATION.md)
 - [Documentation Open-Meteo](https://open-meteo.com/en/docs), [API historique](https://open-meteo.com/en/docs/historical-weather-api) et [conditions de l’offre](https://open-meteo.com/en/pricing)
 
 Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentation de référence. Le sujet officiel `sujet_projet_final V3(1).pdf` et le guide `Guide_Projet_Final_M1_IASI.pdf` sont attendus dans `docs/`.
@@ -35,6 +36,7 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 - Étape 06 — producteur et consommateur Kafka, rejeu hors ligne et collecte live.
 - Étape 07 — indicateurs Redis projetés depuis PostgreSQL, mode test isolé.
 - Étape 08 — tableau de bord Streamlit à trois pages, en lecture seule.
+- Étape 09 — démonstration hors ligne isolée, scripts PowerShell et vérification automatique.
 
 [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
 
@@ -43,6 +45,8 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 1. Copier `.env.example` vers `.env` et définir un mot de passe PostgreSQL local. Le fichier `.env` est ignoré par Git.
 2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --build`. Cette commande standard démarre tout le pipeline : PostgreSQL, Kafka et Redis, la création des topics par `kafka-init`, le batch, le consommateur, le producteur en mode `replay` et le tableau de bord sur <http://localhost:8501>.
 3. Exécuter `docker compose run --rm --build diagnostic` pour vérifier la connexion aux trois services.
+
+**Démonstration hors ligne.** Pour une présentation, utiliser le projet isolé `meteoflow-demo` décrit dans le [guide de démonstration](docs/DEMONSTRATION.md) : `scripts\demo\prepare.ps1` une fois avec Internet, puis `start.ps1`, `verify.ps1`, `stop.ps1` et `reset.ps1`, sans aucun téléchargement ni accès Internet des conteneurs. Le projet principal n'est jamais touché.
 
 Pour démarrer uniquement l'infrastructure, sans batch ni rejeu :
 
@@ -220,6 +224,21 @@ Exécutés dans le projet isolé `-p meteoflow-s08`, sans rejeu dans l'environne
 | Ressources réseau | aucune requête du navigateur hors du serveur Streamlit, aucune requête en échec |
 | Pannes réelles | Redis arrêté : erreur sur la vue actuelle, historique intact ; PostgreSQL arrêté : vue actuelle intacte, avertissement sur l'historique ; rétablissement automatique |
 | Publication du port | `127.0.0.1:8501` uniquement ; `/_stcore/health` répond `ok` |
+
+### Contrôles de l'étape 09
+
+Ces contrôles ont été exécutés avec les scripts de `scripts/demo/`, sur le projet `meteoflow-demo`. L'environnement principal n'a pas changé : 3 600 mesures, Redis vide, topics vides, mêmes volumes et mêmes conteneurs.
+
+| Contrôle | Résultat |
+|---|---|
+| Tests automatisés | 98 réussis, 0 échec (81 existants, 17 pour le vérificateur et le relais) |
+| Démonstrations complètes | deux cycles depuis des volumes neufs (ports 8501 puis 8502) : démarrage en 14-15 s, 3 600 mesures observées dans le navigateur au premier affichage, rejeu 240/240 en 94,0 s, `verify.ps1` conforme sur 26 contrôles, 3 840 mesures, 768 par ville, 6,48 °C |
+| Isolement | aucune connexion sortante depuis le consommateur, le tableau de bord ni le relais ; aucune requête du navigateur hors du tableau de bord |
+| Vérification anticipée | code 3, « EN COURS », à 3 620 mesures |
+| Image manquante, port occupé, manifeste modifié (copie temporaire) | refus explicites, code 1, aucun conteneur créé |
+| Réinitialisation refusée | code 2, conteneurs, volumes et données conservés |
+| Protection | scripts modifiés pour viser `meteoflow` : refus ; un conteneur leurre étiqueté `meteoflow-demo` mais non créé par Compose est conservé |
+| Actualisation manuelle | après suppression contrôlée de 5 mesures, l'historique affiche encore 3 840 (cache), puis 3 835 après « Actualiser maintenant » |
 
 ## Répartition du travail
 

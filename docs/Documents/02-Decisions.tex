@@ -15,7 +15,7 @@
 % =====================================================================
 \section{Décisions validées}
 % =====================================================================
-Les soixante-six décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
+Les soixante-quatorze décisions suivantes sont validées. Elles s'imposent à tous les autres documents et au code.
 
 \begin{cdctableau}{L{1cm}|L{3.4cm}|Y}{\thd{Réf.} & \thd{Intitulé} & \thd{Décision}}
 \id{D-01} & API & Open-Meteo \cdcligne
@@ -84,6 +84,14 @@ Les soixante-six décisions suivantes sont validées. Elles s'imposent à tous l
 \id{D-64} & Erreurs & Messages explicites et maintien des vues encore disponibles \cdcligne
 \id{D-65} & Accès & Accès local \fichier{http://localhost:8501}, port publié sur \fichier{127.0.0.1} uniquement \cdcligne
 \id{D-66} & Langue & Interface en français \cdcligne
+\id{D-67} & Démonstration & Rejeu hors ligne par défaut \cdcligne
+\id{D-68} & Projet de démonstration & Projet Docker isolé \fichier{meteoflow-demo}, sans accès Internet \cdcligne
+\id{D-69} & Scripts & Scripts PowerShell et commandes Docker Compose standard équivalentes \cdcligne
+\id{D-70} & Réinitialisation & Suppression des seuls volumes de démonstration, après confirmation \cdcligne
+\id{D-71} & Préparation & Contrôle de Docker, des images, de la configuration, du port et du manifeste \cdcligne
+\id{D-72} & Vérification & Contrôle automatique de PostgreSQL, Redis, Kafka et Streamlit \cdcligne
+\id{D-73} & Images & Préchargement des images, puis lancement sans téléchargement \cdcligne
+\id{D-74} & Guide & Guide de lancement, de vérification, d'arrêt et de réinitialisation \cdcligne
 \end{cdctableau}
 
 % =====================================================================
