@@ -30,9 +30,25 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 - Étape 00 — environnement local initialisé.
 - Étapes 01 et 02 — cadrage et conception documentés.
 - Étape 03 — décisions clôturées, dossiers techniques et fichiers de préparation disponibles.
-- Étape 04 — Dockerfile, Compose et SQL opérationnel prévus après validation.
+- Étape 04 — socle Python 3.12, PostgreSQL 16, Kafka KRaft et Redis 7.4.
 
-Le pipeline applicatif et le jeu de rejeu restent à réaliser. Le futur environnement Docker utilisera Python 3.12. [requirements.txt](requirements.txt) répertorie les dépendances retenues. [.env.example](.env.example) décrit la configuration locale à adapter.
+Le pipeline applicatif et le jeu de rejeu restent à réaliser. [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
+
+## Démarrer le socle technique
+
+1. Copier `.env.example` vers `.env` et définir un mot de passe PostgreSQL local. Le fichier `.env` est ignoré par Git.
+2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --wait`. PostgreSQL, Kafka et Redis démarrent sur un réseau Docker dédié. Le service `kafka-init` crée et contrôle les deux topics, puis s’arrête.
+3. Exécuter `docker compose run --rm --build diagnostic` pour vérifier la connexion aux trois services.
+
+La première installation requiert Internet pour les images et les dépendances. Une fois les images construites et la configuration locale préparée, le socle démarre hors ligne avec `docker compose up -d --wait --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte.
+
+PostgreSQL exécute [sql/init.sql](sql/init.sql) automatiquement lors de l’initialisation d’un volume vide. Un volume existant conserve ses données et requiert une intervention explicite pour toute évolution du schéma.
+
+Pour les tests sous PowerShell, monter le dossier de tests dans le conteneur de diagnostic.
+
+```powershell
+docker compose run --rm -v "${PWD}/tests:/app/tests:ro" diagnostic python -m pytest -p no:cacheprovider
+```
 
 ## Répartition du travail
 
