@@ -42,12 +42,22 @@ Les vingt-quatre décisions suivantes sont validées. Elles s'imposent à tous l
 \id{D-22} & Bibliothèques & Requests, confluent-kafka, psycopg, redis, Streamlit, Pandas, Pytest \cdcligne
 \id{D-23} & Résolution & Horaire pour le batch, 15 minutes pour le flux \cdcligne
 \id{D-24} & Mode d'exécution & Simulation hors ligne par défaut, mode réel configurable \cdcligne
+\id{D-25} & Image Python & Image officielle \fichier{python:3.12.12-slim-bookworm} \cdcligne
+\id{D-26} & PostgreSQL & PostgreSQL 16 \cdcligne
+\id{D-27} & Kafka & KRaft avec un nœud broker et contrôleur combinés, sans ZooKeeper \cdcligne
+\id{D-28} & Redis & Redis 7.4 \cdcligne
+\id{D-29} & Persistance & Volumes nommés pour PostgreSQL, Kafka et Redis \cdcligne
+\id{D-30} & Réseau & Réseau Docker dédié avec sortie Internet ; ports d'infrastructure non publiés et futur tableau de bord accessible en local par défaut \cdcligne
+\id{D-31} & Démarrage & Contrôles de santé et dépendances conditionnelles Compose \cdcligne
+\id{D-32} & Initialisation PostgreSQL & Création automatique des tables et des cinq stations au premier démarrage d'un volume vide \cdcligne
+\id{D-33} & Initialisation Kafka & Création et vérification explicites des topics avant les services applicatifs \cdcligne
+\id{D-34} & Dépendances & Versions fixées après résolution dans Python 3.12 \cdcligne
 \end{cdctableau}
 
 % =====================================================================
 \section{Décisions complémentaires validées}
 % =====================================================================
-Les décisions C-01 à C-08 sont validées et complètent les décisions D-01 à D-24.
+Les décisions C-01 à C-08 sont validées et complètent le registre.
 
 \subsection*{C-01 — Valeurs de la source}
 La colonne \fichier{source} de la clé D-15 prend deux valeurs : \fichier{archive} pour les mesures horaires de l'API Archive (lot) et \fichier{current} pour les mesures au pas de 15 minutes de l'API actuelle (flux). Une même ville peut ainsi avoir deux mesures au même instant, sans collision.

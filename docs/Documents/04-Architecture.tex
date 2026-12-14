@@ -42,7 +42,7 @@ PostgreSQL conserve les données de référence : ses trois tables sont créées
 \subsection{Récapitulatif des services}
 \begin{cdctableau}{L{2cm}|L{3.2cm}|Y|L{2.4cm}}{\thd{Service} & \thd{Image} & \thd{Démarre après} & \thd{Redémarrage}}
 \fichier{postgres} & \fichier{postgres:16-alpine} & — & — \cdcligne
-\fichier{redis} & \fichier{redis:7-alpine} & — & — \cdcligne
+\fichier{redis} & \fichier{redis:7.4-alpine} & — & — \cdcligne
 \fichier{kafka} & \fichier{apache/kafka:3.9.0} & — & — \cdcligne
 \fichier{batch} & \fichier{meteoflow} & \fichier{postgres} sain & Non \cdcligne
 \fichier{producer} & \fichier{meteoflow} & \fichier{kafka} sain & Automatique \cdcligne
@@ -57,15 +57,15 @@ Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_i
 % =====================================================================
 \section{Réseau, ports et volumes}
 % =====================================================================
-Seuls deux ports sont publiés sur la machine hôte ; PostgreSQL et Redis restent accessibles uniquement dans le réseau Docker.
+Le socle publie zéro port sur l'hôte. Les services communiquent sur le réseau Docker dédié, qui permet une sortie Internet pour le futur mode réel. Le tableau de bord sera lié à la boucle locale par défaut.
 \begin{code}
 ports
-  8501                tableau de bord Streamlit (DASHBOARD_PORT)
-  127.0.0.1:29092     Kafka, pour le débogage depuis l'hôte
+  127.0.0.1:8501      futur tableau de bord Streamlit (DASHBOARD_PORT)
 
 volumes
-  pg_data             données PostgreSQL (supprimées par docker compose down -v)
-  raw_data            couche brute data/raw, montée dans le service batch
+  postgres_data       données PostgreSQL
+  kafka_data          journal et métadonnées KRaft
+  redis_data          données Redis, persistance AOF
 
 dossier versionné
   data/replay/        fichier de rejeu (données réelles), lu par batch et producer
@@ -78,7 +78,7 @@ dossier versionné
 topics
   meteo.measurements   3 partitions (D-18), clé = identifiant de la ville (D-17)
   meteo.rejects        1 partition
-  auto.create.topics.enable = false   (topics créés au démarrage des programmes)
+  auto.create.topics.enable = false   (création par kafka-init)
 
 producteur
   acks = all
