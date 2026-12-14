@@ -1,0 +1,7 @@
+requests
+confluent-kafka
+psycopg[binary]
+redis
+streamlit
+pandas
+pytest
