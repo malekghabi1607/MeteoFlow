@@ -11,14 +11,14 @@ import streamlit as st  # noqa: E402
 from src.dashboard import components as ui  # noqa: E402
 
 
-st.set_page_config(page_title="MeteoFlow", page_icon=":material/partly_cloudy_day:", layout="wide",
+st.set_page_config(page_title="MeteoFlow", layout="wide",
                    initial_sidebar_state="auto")
 ui.keep_filters()
 
 pages = st.navigation([
-    st.Page("views/current.py", title="Vue actuelle", icon=":material/thermostat:", url_path="vue-actuelle", default=True),
-    st.Page("views/history.py", title="Historique", icon=":material/history:", url_path="historique"),
-    st.Page("views/comparison.py", title="Comparaison", icon=":material/compare_arrows:", url_path="comparaison"),
+    st.Page("views/current.py", title="Vue actuelle", url_path="vue-actuelle", default=True),
+    st.Page("views/history.py", title="Historique", url_path="historique"),
+    st.Page("views/comparison.py", title="Comparaison", url_path="comparaison"),
 ], position="sidebar")
 
 ui.sidebar()

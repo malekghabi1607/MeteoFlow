@@ -144,7 +144,7 @@ def status_bar() -> None:
 def replay_notice() -> None:
     if settings().app_mode == "replay":
         st.info("Mode rejeu : les mesures affichées sont des données historiques réelles (Open-Meteo Archive) "
-                "rejouées en temps accéléré, une heure météo toutes les 2 secondes. "
+                f"rejouées en temps accéléré (intervalle configuré de {settings().replay_interval_seconds} s). "
                 "Elles ne représentent pas la météo actuelle.", icon=":material/history:")
 
 

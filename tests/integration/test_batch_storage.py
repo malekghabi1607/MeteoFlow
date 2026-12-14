@@ -63,3 +63,14 @@ def test_invalid_batch_measurement_recorded_with_raw_payload_and_reason():
             assert missing_hours(db, "paris", [stamp]) == [stamp]
         finally:
             db.rollback()
+
+
+def test_response_rejects_are_idempotent_per_station():
+    with connect(Settings.from_env()) as db:
+        with db.transaction(force_rollback=True):
+            rejects = [(city, None, "invalid_units", {"hourly_units": {}}) for city in ("paris", "lyon")]
+            for _ in range(2):
+                store_station(db, [], rejects)
+            rows = db.execute("SELECT station_id FROM rejects WHERE reason = %s AND payload = %s::jsonb "
+                              "ORDER BY station_id", ("invalid_units", '{"hourly_units":{}}')).fetchall()
+            assert rows == [("lyon",), ("paris",)]

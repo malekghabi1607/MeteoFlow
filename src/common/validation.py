@@ -68,10 +68,11 @@ def parse_event(data: str | bytes, *, key: str | None = None) -> MeasurementEven
             raise InvalidMeasurement("invalid_utf8") from None
     try:
         payload = json.loads(data)
-    except (ValueError, UnicodeError):
+    except (ValueError, RecursionError):
         raise InvalidMeasurement("invalid_json") from None
     if isinstance(payload, Mapping) and (extra := sorted(set(payload) - EVENT_FIELDS)):
-        raise InvalidMeasurement(f"unexpected_field:{extra[0]}")
+        field = extra[0][:100].encode("unicode_escape").decode("ascii")
+        raise InvalidMeasurement(f"unexpected_field:{field}")
     measurement = validate_measurement(payload)
     if type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
         raise InvalidMeasurement("unsupported_schema_version")

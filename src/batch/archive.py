@@ -68,7 +68,6 @@ def normalize(record, start, end):
     expected = set(hours(start, end))
     measures = {}
     rejects = []
-    seen = set()
     for index, value in enumerate(hourly["time"]):
         payload = {
             "station_id": station, "observed_at": value, "source": "archive",
@@ -81,10 +80,9 @@ def normalize(record, start, end):
         if stamp not in expected:
             continue
         payload["observed_at"] = stamp.isoformat()
-        if stamp in seen:
+        if stamp in measures:
             rejects.append((record["station_id"], stamp, "duplicate_timestamp", payload))
             continue
-        seen.add(stamp)
         try:
             measure = validate_measurement(payload)
         except InvalidMeasurement as error:

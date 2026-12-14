@@ -57,3 +57,9 @@ def test_window_skips_incomplete_day(monkeypatch):
     monkeypatch.setattr("src.batch.__main__.collect_all", call)
     assert latest_complete(None, None, [], date(2024, 1, 2), StringIO()) == DAY
     assert call.call_count == 2
+
+
+def test_invalid_first_row_does_not_hide_valid_hour():
+    valid, rejects = normalize(record(["2024-01-01T00:00"] * 2, [101, 55]), DAY, DAY)
+    assert [m.humidity_pct for m in valid.values()] == [55]
+    assert [r[2] for r in rejects] == ["out_of_range:humidity_pct"]

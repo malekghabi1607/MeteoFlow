@@ -1,3 +1,5 @@
+from time import monotonic
+
 from confluent_kafka import Consumer, KafkaException, Producer
 from confluent_kafka.admin import AdminClient
 
@@ -47,12 +49,16 @@ class Publisher:
         sent = 0
         try:
             for topic, key, value in messages:
+                deadline = monotonic() + self.flush_timeout
                 while True:
                     try:
                         self.producer.produce(topic, key=key, value=value, on_delivery=on_delivery)
                         break
                     except BufferError:
-                        self.producer.poll(0.5)
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
+                            raise DeliveryError("file Kafka saturée") from None
+                        self.producer.poll(min(0.5, remaining))
                 sent += 1
                 self.producer.poll(0)
         except KafkaException as error:

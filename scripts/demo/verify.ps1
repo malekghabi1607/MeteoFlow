@@ -77,11 +77,18 @@ foreach ($service in 'postgres', 'kafka', 'redis') {
     else { Write-Host "    [ÉCHEC] $service relié à : $networks" -ForegroundColor Red; $failed = $true }
 }
 foreach ($service in 'consumer', 'dashboard', 'access') {
-    # Tentative réelle de connexion sortante : elle doit échouer.
-    & docker compose --project-directory $Root -p $DemoProject @ComposeFiles exec -T $service python -c `
-        "import socket; socket.create_connection(('1.1.1.1', 443), 5)" 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { Write-Host "    [ÉCHEC] $service atteint Internet" -ForegroundColor Red; $failed = $true }
-    else { Write-Ok "$service : aucune connexion sortante vers Internet" }
+    # Une erreur de Docker ou de Python ne prouve pas l'isolement.
+    $probe = @'
+import errno, socket, sys
+try:
+    socket.create_connection(('1.1.1.1', 443), 5).close()
+except OSError as error:
+    sys.exit(42 if error.errno == errno.ENETUNREACH else 1)
+'@
+    & docker compose --project-directory $Root -p $DemoProject @ComposeFiles exec -T $service python -c $probe
+    if ($LASTEXITCODE -eq 42) { Write-Ok "$service : réseau externe inaccessible" }
+    elseif ($LASTEXITCODE -eq 0) { Write-Host "    [ÉCHEC] $service atteint Internet" -ForegroundColor Red; $failed = $true }
+    else { Write-Host "    [ÉCHEC] $service : sonde réseau non concluante" -ForegroundColor Red; $failed = $true }
 }
 
 Write-Step 'Tableau de bord Streamlit'

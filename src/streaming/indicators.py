@@ -77,7 +77,7 @@ class RedisProjector:
                     # Sous le verrou, les versions d'un même cluster ne peuvent que croître : un refus signale
                     # une restauration ou un remplacement de PostgreSQL. Reconstruction forcée des seules clés
                     # MeteoFlow, toujours sous le même verrou.
-                    LOGGER.warning("PostgreSQL restauré ou remplacé (%s) : reconstruction forcée de Redis", error)
+                    LOGGER.warning("Projection à réinitialiser (%s) : reconstruction forcée de Redis", error)
                     projection = read_projection(self.connection, None)
                     replaced = apply_projection(self.redis, self.settings.redis_key_prefix, projection,
                                                 mode="rebuild", now=self.now())

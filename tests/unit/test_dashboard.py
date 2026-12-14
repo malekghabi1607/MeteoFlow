@@ -162,7 +162,7 @@ class Sources:
         self.history_calls = []
         self.current = current or data_redis.read_current(FakeRedis(redis_data()), "meteo")
         self.redis_down, self.postgres_down = redis_down, postgres_down
-        monkeypatch.setattr(components, "settings", lambda: SimpleNamespace(app_mode="replay"))
+        monkeypatch.setattr(components, "settings", lambda: SimpleNamespace(app_mode="replay", replay_interval_seconds=7))
         monkeypatch.setattr(components, "current_indicators", self.indicators)
         monkeypatch.setattr(components, "redis_status",
                             lambda: (False, "Redis indisponible.") if self.redis_down else (True, "connecté"))
@@ -228,7 +228,7 @@ def test_current_page_shows_redis_indicators_and_replay_notice(monkeypatch):
     assert metrics["Mesures distinctes"] == "3 840"
     assert metrics["Moyenne des températures"] == "6,48 °C"
     assert metrics["Villes suivies"] == "2 / 5" and metrics["Villes disposant de mesures"] == "2 / 5"
-    assert any("Mode rejeu" in text and "pas la météo actuelle" in text for text in texts(at, "info"))
+    assert any("Mode rejeu" in text and "7 s" in text and "pas la météo actuelle" in text for text in texts(at, "info"))
     table = at.dataframe[0].value
     assert table.loc[table["Ville"] == "Lille", "Température"].item() == "indisponible"
     assert table.loc[table["Ville"] == "Paris", "Humidité"].item() == "indisponible"

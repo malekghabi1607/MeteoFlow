@@ -209,6 +209,11 @@ def test_batch_writes_refresh_redis_without_kafka(settings, redis):
     from src.batch.__main__ import process
 
     stamps = [datetime(1805, 3, 1, hour, tzinfo=UTC) for hour in range(2)]
+    if settings.is_main_project:
+        pytest.fail("Test avec écritures persistantes réservé à un projet isolé")
+    with connect(settings) as db:
+        if db.execute("SELECT 1 FROM measurements WHERE observed_at = ANY(%s) LIMIT 1", (stamps,)).fetchone():
+            pytest.fail("Les dates de test sont déjà utilisées")
     projector = RedisProjector(settings)
     broken = RedisProjector(replace(settings, redis_url="redis://redis-unreachable.invalid:6379/0",
                                     redis_max_attempts=2, stream_backoff_seconds=0))
@@ -234,3 +239,14 @@ def test_batch_writes_refresh_redis_without_kafka(settings, redis):
         broken.close()
         with connect(settings) as db:
             db.execute("DELETE FROM measurements WHERE observed_at = ANY(%s)", (stamps,))
+
+
+def test_refresh_recovers_empty_redis(settings, redis):
+    projector = RedisProjector(settings)
+    try:
+        projector.refresh("paris")
+        data = read_indicators(redis, settings.redis_key_prefix, STATION_IDS)
+        assert all(data["stats"].values())
+        assert sum(int(row["measurement_count"]) for row in data["stats"].values()) == sql_count(settings)
+    finally:
+        projector.close()

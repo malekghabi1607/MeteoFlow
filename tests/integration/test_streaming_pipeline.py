@@ -33,6 +33,11 @@ STAMPS = [FIRST, FIRST + timedelta(hours=1)]
 def settings():
     suffix = uuid4().hex[:12]
     base = Settings.from_env()
+    if base.is_main_project:
+        pytest.fail("Test avec écritures persistantes réservé à un projet isolé")
+    with connect(base) as db:
+        if db.execute("SELECT 1 FROM measurements WHERE observed_at = ANY(%s) LIMIT 1", (STAMPS,)).fetchone():
+            pytest.fail("Les dates de test sont déjà utilisées")
     settings = replace(base, kafka_measurements_topic=f"meteo.test.{suffix}",
                        kafka_rejects_topic=f"meteo.test.{suffix}.rejects",
                        kafka_consumer_group=f"meteo-test-{suffix}", stream_backoff_seconds=0,

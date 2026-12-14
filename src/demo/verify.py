@@ -147,9 +147,10 @@ def evaluate(facts: dict, expected: dict) -> tuple[int, list[Check]]:
               f"{facts['stream_rejects']} message(s) dans meteo.rejects"),
         Check("Kafka", "producteur terminé",
               bool(producer) and producer.get("status") == "completed"
+              and facts["produced"] >= expected["replay"]
               and producer.get("published") == producer.get("expected") == expected["replay"],
               "statut absent" if not producer else
-              f"{producer.get('status')}, {producer.get('published')}/{producer.get('expected')} publications, "
+              f"{producer.get('status')}, {producer.get('published')}/{producer.get('expected')} publications, offsets hauts cumulés {facts['produced']}, "
               f"{producer.get('duration_seconds')} s"),
     ]
     if producer and producer.get("status") in ("failed", "interrupted"):

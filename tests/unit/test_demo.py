@@ -131,3 +131,8 @@ def test_relay_detects_default_routes(tmp_path, ipv4, ipv6, expected):
     if ipv6 is not None:
         (tmp_path / "ipv6_route").write_text(ipv6, encoding="ascii")
     assert relay.has_default_route(str(tmp_path / "route"), str(tmp_path / "ipv6_route")) is expected
+
+
+def test_verifier_requires_kafka_evidence_even_with_old_status():
+    assert verify.evaluate(facts(produced=0), EXPECTED)[0] == verify.FAILED
+    assert verify.evaluate(facts(produced=480), EXPECTED)[0] == verify.OK

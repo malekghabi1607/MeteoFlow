@@ -42,7 +42,10 @@ for i = 1, n do
 end
 local stored = tonumber(redis.call('HGET', KEYS[1], 'version') or '')
 local stored_identity = redis.call('HGET', KEYS[1], 'pg_identity')
-if mode == 'update' and stored_identity and stored_identity ~= identity then
+if mode == 'update' and (not stored or not stored_identity) then
+    return {0, 'missing', ''}
+end
+if mode == 'update' and stored_identity ~= identity then
     return {0, 'identity', stored_identity}
 end
 if mode == 'update' and stored and version < stored then
@@ -139,6 +142,8 @@ def apply_projection(client: Redis, prefix: str, projection: dict, *, mode: str,
         ]
     result = client.register_script(PROJECTION_LUA)(keys=script_keys, args=args)
     if result[0] == 0:
+        if result[1] == "missing":
+            raise StaleProjection("métadonnées Redis absentes")
         if result[1] == "identity":
             raise StaleProjection(f"cluster PostgreSQL {projection.get('identity', '')} différent de {result[2]}")
         raise StaleProjection(f"version {projection['version']} < version Redis {result[2]}")

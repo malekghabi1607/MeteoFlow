@@ -3,7 +3,7 @@ name: meteoflow
 # Image Python commune ; METEOFLOW_PROJECT permet de refuser le mode test sur le projet principal.
 x-python-app: &python-app
   image: meteoflow-python
-  build: .
+  pull_policy: never
   env_file: .env
   environment:
     METEOFLOW_PROJECT: ${COMPOSE_PROJECT_NAME}
@@ -92,6 +92,8 @@ services:
 
   batch:
     <<: *python-app
+    # Une seule cible exporte l’image partagée, même avec les builds parallèles.
+    build: .
     command: ["python", "-m", "src.batch"]
     volumes:
       - raw_data:/app/data/raw

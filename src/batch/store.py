@@ -25,6 +25,13 @@ def missing_hours(connection, station_id, expected):
     return [hour for hour in expected if hour not in present]
 
 
+def _reject_hash(station, payload):
+    # Les rejets de ligne portent déjà la station. Garder leur empreinte historique.
+    if not isinstance(payload, dict) or payload.get("station_id") != station:
+        payload = [station, payload]
+    return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
 def store_station(connection, measures, rejects):
     measures = list(measures)
     with connection.transaction(), connection.cursor() as cursor:
@@ -47,7 +54,7 @@ def store_station(connection, measures, rejects):
             "INSERT INTO rejects (station_id, observed_at, reason, payload, payload_hash) "
             "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (payload_hash, reason) DO NOTHING",
             ((station, stamp, reason, Jsonb(payload),
-              sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest())
+              _reject_hash(station, payload))
              for station, stamp, reason, payload in rejects),
         )
     return inserted, changed - inserted, len(measures) - changed

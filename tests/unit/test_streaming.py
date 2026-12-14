@@ -440,3 +440,21 @@ def test_sequence_status_distinguishes_completion_and_interruption(settings, tmp
     assert status["status"] == expected and status["expected"] == 120
     assert status["published"] == (0 if stopped else 120)
     assert len(producer.sent) == (0 if stopped else 125)
+
+
+@pytest.mark.parametrize("raw", [b"[" * 20000 + b"]" * 20000, br'{"\ud800":1}'])
+def test_consumer_handles_unusual_json(settings, raw):
+    log = []
+    service, _, publisher = make_consumer(settings, log)
+    assert service.handle(FakeMessage(raw)) == "rejected"
+    record = json.loads(publisher.messages[0][2].encode("utf-8"))
+    assert record["payload"].encode() == raw
+    assert service.handle(FakeMessage(valid_event(), offset=8)) == "inserted"
+
+
+def test_full_queue_has_deadline():
+    producer = Mock()
+    producer.produce.side_effect = [BufferError(), AssertionError("deadline exceeded")]
+    producer.flush.return_value = 0
+    with pytest.raises(DeliveryError):
+        Publisher(producer, 0).publish([("topic", "key", "value")])
