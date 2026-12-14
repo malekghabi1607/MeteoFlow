@@ -57,9 +57,21 @@ def delete_default_route() -> bool:
     return True
 
 
-def has_default_route() -> bool:
-    with open("/proc/net/route", encoding="ascii") as routes:
-        return any(line.split()[1] == "00000000" for line in list(routes)[1:])
+RTF_REJECT = 0x0200
+
+
+def has_default_route(ipv4_table: str = "/proc/net/route", ipv6_table: str = "/proc/net/ipv6_route") -> bool:
+    """Vrai s'il reste une route par défaut IPv4, ou IPv6 hors boucle locale et hors route de rejet."""
+    with open(ipv4_table, encoding="ascii") as routes:
+        if any(line.split()[1] == "00000000" for line in list(routes)[1:]):
+            return True
+    try:
+        with open(ipv6_table, encoding="ascii") as routes:
+            entries = [line.split() for line in routes if line.strip()]
+    except FileNotFoundError:  # IPv6 absent du noyau : aucune route possible
+        return False
+    return any(fields[0] == "0" * 32 and fields[1] == "00" and fields[-1] != "lo"
+               and not int(fields[8], 16) & RTF_REJECT for fields in entries)
 
 
 def isolate() -> None:

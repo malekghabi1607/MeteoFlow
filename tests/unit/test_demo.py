@@ -108,3 +108,26 @@ def test_relay_closes_client_when_dashboard_is_down(monkeypatch):
         return data
 
     assert asyncio.run(scenario()) == b""
+
+
+IPV4_HEADER = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+IPV4_LOCAL = "eth0\t000018AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+IPV6_LO = ("00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
+           "00000000000000000000000000000000 ffffffff 00000001 00000000 00200200       lo\n"
+           "00000000000000000000000000000001 80 00000000000000000000000000000000 00 "
+           "00000000000000000000000000000000 00000000 00000004 00000000 80200001       lo\n")
+IPV6_DEFAULT = ("00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
+                "fe800000000000000000000000000001 00000400 00000001 00000000 00000003     eth1\n")
+
+
+@pytest.mark.parametrize(("ipv4", "ipv6", "expected"), [
+    (IPV4_LOCAL, IPV6_LO, False),                                       # état observé du relais isolé
+    (IPV4_LOCAL + "eth1\t00000000\t010019AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n", IPV6_LO, True),
+    (IPV4_LOCAL, IPV6_LO + IPV6_DEFAULT, True),                         # route IPv6 par défaut
+    (IPV4_LOCAL, None, False),                                          # noyau sans IPv6
+])
+def test_relay_detects_default_routes(tmp_path, ipv4, ipv6, expected):
+    (tmp_path / "route").write_text(IPV4_HEADER + ipv4, encoding="ascii")
+    if ipv6 is not None:
+        (tmp_path / "ipv6_route").write_text(ipv6, encoding="ascii")
+    assert relay.has_default_route(str(tmp_path / "route"), str(tmp_path / "ipv6_route")) is expected

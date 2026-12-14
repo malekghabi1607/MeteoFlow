@@ -41,7 +41,7 @@ scripts\demo\start.ps1 -Port 8502   # si 8501 est occupé
 
 Le démarrage refuse de continuer, avec un message explicite, si une image manque, si le jeu historique a été modifié ou si le port est occupé. Il utilise `--pull never --no-build` et force `APP_MODE=replay`.
 
-Tous les services sont reliés à un réseau Docker interne, sans sortie Internet. Sous Docker Desktop, un tel réseau ne peut pas publier de port. Un relais TCP (`access`) porte donc seul le port `127.0.0.1:8501` et transmet uniquement vers le tableau de bord. Au démarrage, il supprime sa propre route vers l'extérieur et abandonne ses privilèges : il ne peut pas non plus atteindre Internet.
+Tous les services sont reliés à un réseau Docker interne, sans sortie Internet. Sous Docker Desktop, un tel réseau ne peut pas publier de port. Un relais TCP (`access`) porte donc seul le port `127.0.0.1:8501` et transmet uniquement vers le tableau de bord. Au démarrage, il supprime sa propre route vers l'extérieur, refuse de démarrer s'il reste une route par défaut IPv4 ou IPv6, puis abandonne ses privilèges sans pouvoir les regagner (`no-new-privileges`) : il ne peut pas non plus atteindre Internet.
 
 ## 4. Accès et observation
 

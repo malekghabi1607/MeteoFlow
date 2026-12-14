@@ -4,7 +4,8 @@
 # Tous les services MeteoFlow, tableau de bord compris, n'ont qu'un réseau interne : aucun accès Internet.
 # Docker Desktop ne publie pas de port sur un réseau interne ; le service access, un relais TCP qui ne
 # transmet que vers dashboard:8501, porte donc seul le port local 127.0.0.1:${DASHBOARD_PORT:-8501}.
-# Il supprime sa route par défaut au démarrage : lui non plus n'atteint pas Internet.
+# Il supprime sa route par défaut au démarrage et refuse de démarrer s'il reste une route par défaut IPv4
+# ou IPv6 : lui non plus n'atteint pas Internet.
 services:
   batch:
     environment:
@@ -27,6 +28,8 @@ services:
     user: root
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, SETUID, SETGID]
+    # Après l'abandon de root, aucun programme setuid ne peut rendre ces capacités au processus.
+    security_opt: ["no-new-privileges:true"]
     environment:
       RELAY_ISOLATE: "1"
     restart: unless-stopped
