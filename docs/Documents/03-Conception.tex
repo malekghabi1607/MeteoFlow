@@ -129,16 +129,16 @@ Pour chaque ville, Redis retient la mesure la plus récente. À horodatage égal
 % =====================================================================
 \section{Restitution}
 % =====================================================================
-Le tableau de bord comporte trois vues (D-21). Les rejets ne font pas l'objet d'une vue : ils se consultent dans la table \fichier{rejects} et le topic \fichier{meteo.rejects}.
+Le tableau de bord comporte trois pages (D-21, D-57), en lecture seule et en français (D-66). Un bandeau commun indique le mode, l'état des connexions PostgreSQL et Redis, la date de mise à jour des indicateurs Redis et l'horodatage météorologique de la mesure la plus récente (D-63). Une panne d'une base laisse les vues de l'autre disponibles (D-64). Les rejets ne font pas l'objet d'une vue : ils se consultent dans la table \fichier{rejects} et le topic \fichier{meteo.rejects}.
 
 \subsection{Situation actuelle}
-Cette vue lit Redis. Elle affiche pour chaque ville la dernière mesure retenue (température, humidité, vent, horodatage et source), la moyenne et le nombre de mesures, ainsi que le classement des températures (D-20). Elle se rafraîchit toutes les 5 secondes.
+Cette vue lit Redis. Elle affiche pour chaque ville la dernière mesure retenue (température, humidité, vent, horodatage et source), la moyenne et le nombre de mesures, ainsi que le classement des températures (D-20). Elle s'actualise toutes les 2 secondes, sans recharger la page ni perdre les filtres ; l'actualisation se désactive et un bouton l'impose (D-59). Une valeur absente est affichée « indisponible », jamais zéro.
 
 \subsection{Historique}
-Cette vue lit PostgreSQL. L'utilisateur choisit une ville, une variable, une période et une source ; la vue trace la courbe correspondante, au pas horaire ou journalier.
+Cette vue lit PostgreSQL. L'utilisateur choisit une ou plusieurs villes, une période UTC dont la journée de fin est incluse, une variable et une source (D-61). La vue affiche le nombre de mesures, le minimum, la moyenne et le maximum, une courbe par ville et le tableau des mesures. Les mesures horaires (\fichier{archive}) et au quart d'heure (\fichier{current}) forment des séries distinctes, jamais fusionnées.
 
 \subsection{Comparaison}
-Cette vue compare les cinq villes sur une même période, à partir de PostgreSQL : courbes superposées, minimum, moyenne et maximum par ville. Elle reprend le classement actuel des températures depuis Redis.
+Cette vue compare les villes en deux parties. La première lit Redis : dernière température, humidité et vitesse du vent de chaque ville, un graphique par variable, et le classement actuel. La seconde lit PostgreSQL pour les villes, la période et la source choisies : nombre de mesures, minimum, moyenne et maximum par ville, calculés sur les seules mesures disponibles (D-62). Un axe ne porte jamais deux unités.
 
 % =====================================================================
 \section{Plan de tests}

@@ -47,7 +47,7 @@ PostgreSQL conserve les données de référence : ses trois tables sont créées
 \fichier{batch} & \fichier{meteoflow} & \fichier{postgres} sain & Non \cdcligne
 \fichier{producer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Après un échec, trois fois au plus \cdcligne
 \fichier{consumer} & \fichier{meteoflow} & \fichier{kafka}, \fichier{postgres}, \fichier{redis} sains ; \fichier{kafka-init} et \fichier{batch} terminés & Automatique \cdcligne
-\fichier{dashboard} & \fichier{meteoflow} & \fichier{postgres}, \fichier{redis} sains & Automatique \cdcligne
+\fichier{dashboard} & \fichier{meteoflow} & \fichier{postgres}, \fichier{redis} démarrés & Automatique \cdcligne
 \end{cdctableau}
 
 Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_isready} pour PostgreSQL, \fichier{redis-cli ping} pour Redis et \fichier{kafka-broker-api-versions.sh} pour Kafka. Un service ne démarre que lorsque ses dépendances sont saines. Le redémarrage automatique (\fichier{unless-stopped}) relance le consommateur après une panne. Le producteur n'est relancé qu'après une sortie en erreur (\fichier{on-failure:3}) : un rejeu terminé n'est pas recommencé. La commande standard \fichier{docker compose up} démarre tout le pipeline ; \fichier{docker compose up -d --wait postgres kafka kafka-init redis} démarre l'infrastructure seule. Les programmes Python partagent l'image \fichier{meteoflow-python}. Le mode \fichier{test} est refusé sur le projet Compose principal \fichier{meteoflow}. Les deux services de flux arrêtent proprement leur traitement sur SIGINT et SIGTERM (D-48).
@@ -57,10 +57,10 @@ Chaque service d'infrastructure déclare un contrôle de santé : \fichier{pg\_i
 % =====================================================================
 \section{Réseau, ports et volumes}
 % =====================================================================
-Le socle publie zéro port sur l'hôte. Les services communiquent sur le réseau Docker dédié, qui permet une sortie Internet pour le mode réel. Ce réseau porte le nom du projet Compose (\fichier{meteoflow\_network} par défaut) : un projet de test lancé sous un autre nom dispose de ses propres réseau et volumes. Le tableau de bord sera lié à la boucle locale par défaut.
+Le socle ne publie aucun port d'infrastructure sur l'hôte. Les services communiquent sur le réseau Docker dédié, qui permet une sortie Internet pour le mode réel. Ce réseau porte le nom du projet Compose (\fichier{meteoflow\_network} par défaut) : un projet de test lancé sous un autre nom dispose de ses propres réseau et volumes. Seul le tableau de bord est publié, sur la boucle locale (D-65) ; il attend PostgreSQL et Redis seulement démarrés, afin d'afficher lui-même un état d'attente ou d'erreur. Son contrôle de santé interroge \fichier{/\_stcore/health}.
 \begin{code}
 ports
-  127.0.0.1:8501      futur tableau de bord Streamlit (DASHBOARD_PORT)
+  127.0.0.1:8501      tableau de bord Streamlit (DASHBOARD_PORT)
 
 volumes
   postgres_data       données PostgreSQL

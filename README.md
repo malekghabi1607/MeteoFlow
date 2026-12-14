@@ -34,13 +34,14 @@ Les cinq PDF et leurs sources dans `docs/Documents/` constituent la documentatio
 - Étape 05 — batch Open-Meteo, archive JSONL et jeu de simulation versionné.
 - Étape 06 — producteur et consommateur Kafka, rejeu hors ligne et collecte live.
 - Étape 07 — indicateurs Redis projetés depuis PostgreSQL, mode test isolé.
+- Étape 08 — tableau de bord Streamlit à trois pages, en lecture seule.
 
-Le tableau de bord Streamlit reste à réaliser. [requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
+[requirements.txt](requirements.txt) fixe les dépendances directes résolues dans Python 3.12.
 
 ## Démarrer MeteoFlow
 
 1. Copier `.env.example` vers `.env` et définir un mot de passe PostgreSQL local. Le fichier `.env` est ignoré par Git.
-2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --build`. Cette commande standard démarre tout le pipeline : PostgreSQL, Kafka et Redis, la création des topics par `kafka-init`, le batch, puis le consommateur et le producteur en mode `replay`.
+2. Exécuter `docker compose config --quiet`, puis `docker compose up -d --build`. Cette commande standard démarre tout le pipeline : PostgreSQL, Kafka et Redis, la création des topics par `kafka-init`, le batch, le consommateur, le producteur en mode `replay` et le tableau de bord sur <http://localhost:8501>.
 3. Exécuter `docker compose run --rm --build diagnostic` pour vérifier la connexion aux trois services.
 
 Pour démarrer uniquement l'infrastructure, sans batch ni rejeu :
@@ -49,7 +50,7 @@ Pour démarrer uniquement l'infrastructure, sans batch ni rejeu :
 docker compose up -d --wait postgres kafka kafka-init redis
 ```
 
-La première installation requiert Internet pour les images et les dépendances, construites sous le nom stable `meteoflow-python`. Le pipeline démarre ensuite hors ligne avec `docker compose up -d --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte. Le réseau Docker porte le nom du projet Compose (`meteoflow_network` par défaut), ce qui permet de lancer un projet de test isolé avec `-p`.
+La première installation requiert Internet pour les images et les dépendances, construites sous le nom stable `meteoflow-python`. Le pipeline démarre ensuite hors ligne avec `docker compose up -d --pull never`. Aucun port d’infrastructure n’est publié sur l’hôte : seul le tableau de bord l’est, sur `127.0.0.1:8501` (variable `DASHBOARD_PORT`). Le réseau Docker porte le nom du projet Compose (`meteoflow_network` par défaut), ce qui permet de lancer un projet de test isolé avec `-p`.
 
 PostgreSQL exécute [sql/init.sql](sql/init.sql) automatiquement lors de l’initialisation d’un volume vide. Un volume existant conserve ses données et requiert une intervention explicite pour toute évolution du schéma.
 
@@ -130,13 +131,17 @@ Redis est une projection reconstruisible de PostgreSQL, qui reste la source de v
 | `meteo:stats:<ville>` | Hash | `measurement_count`, nombre exact de mesures de la ville |
 | `meteo:ranking:temp` | Sorted Set | ville → température de sa dernière mesure |
 | `meteo:stats:global` | Hash | `measurement_count` (mesures distinctes), `average_latest_temperature_c`, `temperature_station_count` |
-| `meteo:meta` | Hash | `version`, `updated_at`, `rebuilt_at`, `schema_version` et unités (`°C`, `%`, `km/h`) |
+| `meteo:meta` | Hash | `version`, `pg_identity`, `updated_at`, `rebuilt_at`, `schema_version` et unités (`°C`, `%`, `km/h`) |
 
 **Calculs.** Une seule requête SQL lit tous les indicateurs dans un même instantané PostgreSQL. La dernière mesure d'une ville suit l'horodatage décroissant puis la priorité de `current` (rang 2) sur `archive` (rang 1). Les compteurs sont des `count(*)` exacts, jamais incrémentés. La moyenne porte sur les dernières températures disponibles des villes, arrondie à 0,01 °C. Une valeur absente n'est pas écrite : le champ manque et la ville sort du classement, sans valeur nulle fictive.
 
 **Script Lua.** Un seul script contrôle toutes ses entrées avant la première écriture, puis met à jour les Hash, le Sorted Set et les compteurs. Aucune autre commande Redis ne s'intercale. En mise à jour, une mesure plus ancienne ne remplace pas la dernière mesure, et `archive` ne remplace pas `current` au même horodatage. Une correction de la même clé est répercutée.
 
 **Projection périmée.** Chaque écriture Redis a lieu sous un verrou consultatif PostgreSQL (`pg_advisory_lock`), après une lecture faite sous ce verrou. Elle porte comme version la position WAL de PostgreSQL, qui ne fait qu'augmenter. Le script refuse une mise à jour dont la version est inférieure à celle déjà stockée. Une reconstruction lancée pendant que le consommateur tourne est donc sérialisée avec lui et ne remplace pas des données plus récentes. Cette version déploie un seul consommateur métier, et seul ce cas a été testé.
+
+**PostgreSQL restauré ou remplacé.** La projection mémorise aussi l'identifiant du cluster PostgreSQL (`pg_identity`, lu dans `pg_control_system()`). Si une mise à jour est refusée parce que la version stockée est plus récente, ou si le cluster a changé, PostgreSQL a été restauré ou remplacé : sous le même verrou, le projecteur relit tout PostgreSQL et reconstruit les seules clés `meteo:*`, sans `FLUSHALL`.
+
+**Batch live.** Le batch live écrit dans PostgreSQL sans passer par Kafka. Après les écritures confirmées de chaque ville, il actualise Redis avec la même projection et le même verrou que le consommateur, avec des réessais bornés. Si Redis reste injoignable, les données PostgreSQL sont conservées, le batch se termine avec le code 1 et signale qu'il faut lancer la reconstruction. Le batch replay est inchangé. Aucune planification horaire n'est installée : D-23 fixe la résolution des données (horaire pour le lot, 15 minutes pour le flux) ; la collecte périodique est celle du producteur live, toutes les 15 minutes.
 
 **Reconstruction.** Le consommateur reconstruit Redis au démarrage, avant de lire Kafka. La commande manuelle réécrit uniquement les clés `meteo:*` connues, sans `FLUSHALL`. Elle peut être lancée à tout moment : PostgreSQL et Redis doivent être joignables, et elle attend au plus 30 s le verrou.
 
@@ -174,6 +179,47 @@ docker compose -p meteoflow-s07 down -v
 | Reconstruction | 13 clés `meteo:*` supprimées puis reconstruites à l'identique, autres clés intactes, aucune expiration |
 | Mode test | refusé (code 2) sur le projet principal ; dans un projet isolé, 120 mesures et 5 rejets confirmés |
 | Démarrage standard hors ligne | `docker compose up -d` sur un réseau sans Internet : 3 600 → 3 840 dans PostgreSQL et Redis |
+
+## Tableau de bord
+
+Le service `dashboard` sert l'application Streamlit sur <http://localhost:8501>. Il démarre avec `docker compose up -d` ; seul, il se lance par `docker compose up -d dashboard`. L'interface est en français, en lecture seule : aucune action ne modifie, supprime ou rejoue des données. Elle ne charge aucune ressource Internet et fonctionne hors ligne.
+
+| Page | Source | Contenu |
+|---|---|---|
+| Vue actuelle | Redis | mesures distinctes, villes suivies, moyenne des dernières températures, villes disposant de mesures ; dernière mesure de chaque ville (°C, %, km/h, source, horodatage UTC) ; classement des températures |
+| Historique | PostgreSQL | filtres villes, date de début et de fin (UTC, journée de fin incluse), variable et source ; nombre de mesures, minimum, moyenne et maximum ; courbe par ville ; tableau des mesures avec unités |
+| Comparaison | Redis puis PostgreSQL | A : température, humidité et vent actuels par ville, un graphique par unité, classement ; B : nombre de mesures, minimum, moyenne et maximum par ville pour une période et une source |
+
+**Sources.** `archive — horaire` regroupe le lot et le rejeu ; `current — 15 min` la collecte live. Si les deux sont sélectionnées, elles forment des séries distinctes, signalées par un avertissement. Les statistiques portent sur les seules valeurs disponibles ; une valeur absente s'affiche « indisponible », jamais zéro.
+
+**Actualisation.** Le bandeau d'état et les indicateurs Redis s'actualisent toutes les 2 secondes, sans recharger la page ni perdre les filtres ou la page courante. L'interrupteur de la barre latérale suspend cette actualisation ; le bouton « Actualiser maintenant » vide les caches et relit tout. Les requêtes historiques ne sont pas relancées toutes les 2 secondes : leurs résultats restent en cache 60 secondes.
+
+**État du système.** Le bandeau indique le mode (`replay`, `live`), l'état des connexions PostgreSQL et Redis, l'heure de mise à jour des indicateurs Redis (fraîcheur technique) et l'horodatage de la mesure la plus récente (instant météorologique). En mode rejeu, un bandeau rappelle que les mesures sont historiques et rejouées en temps accéléré. L'état de Kafka n'est pas affiché, faute de vérification directe.
+
+**Erreurs.** Si Redis est indisponible, la vue actuelle affiche une erreur et les vues PostgreSQL restent utilisables. Si PostgreSQL est indisponible, les vues Redis restent affichées et les pages PostgreSQL signalent que les résultats éventuels viennent du cache. Tant que Redis n'est pas initialisé, la vue actuelle affiche un état d'attente.
+
+| Vue actuelle | Historique | Comparaison |
+|---|---|---|
+| ![Vue actuelle](docs/Resources/captures/1-vue-actuelle.png) | ![Historique](docs/Resources/captures/2-historique.png) | ![Comparaison](docs/Resources/captures/3-comparaison.png) |
+
+Captures réelles prises par un navigateur Chromium sans interface, sur un projet isolé sans Internet, après le rejeu. Autres captures : [affichage mobile](docs/Resources/captures/mobile.png), [panne Redis](docs/Resources/captures/panne-redis.png), [panne PostgreSQL](docs/Resources/captures/panne-postgresql.png).
+
+### Contrôles de l'étape 08
+
+Exécutés dans le projet isolé `-p meteoflow-s08`, sans rejeu dans l'environnement principal.
+
+| Contrôle | Résultat |
+|---|---|
+| Tests automatisés | 81 réussis, 0 échec (59 existants, 2 de l'étape 07, 18 du tableau de bord dont 9 AppTest, 2 d'intégration) |
+| PostgreSQL remplacé, consommateur actif | volume PostgreSQL recréé (position WAL 27 751 328 < 28 001 008 mémorisée, cluster différent) ; reconstruction forcée journalisée ; après le rejeu, Redis et SQL identiques : 3 840, 768 par ville, 6,48 °C |
+| Batch live sans Kafka | 24 mesures de Paris supprimées puis rechargées depuis Open-Meteo ; version Redis 28 159 504 → 28 168 448, `updated_at` à l'heure du batch, Paris à 768 dans Redis et PostgreSQL |
+| Chargement initial hors ligne | réseau Docker `internal`, volumes vides : 3 600 mesures, 5 villes sur 5, 4,56 °C dans l'interface |
+| Évolution pendant le rejeu | 3 610 → 3 750 mesures en 56 s sur la même page, sans rechargement |
+| Fin du rejeu | 3 840 mesures dans PostgreSQL, Redis et l'interface ; 768 par ville ; moyenne 6,48 °C |
+| Second rejeu | toujours 3 840 lignes, 3 840 clés distinctes |
+| Ressources réseau | aucune requête du navigateur hors du serveur Streamlit, aucune requête en échec |
+| Pannes réelles | Redis arrêté : erreur sur la vue actuelle, historique intact ; PostgreSQL arrêté : vue actuelle intacte, avertissement sur l'historique ; rétablissement automatique |
+| Publication du port | `127.0.0.1:8501` uniquement ; `/_stcore/health` répond `ok` |
 
 ## Répartition du travail
 
