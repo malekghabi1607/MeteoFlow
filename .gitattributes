@@ -4,6 +4,7 @@
 *.sql text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+data/replay/*.jsonl text eol=lf
 Dockerfile text eol=lf
 *.bat text eol=crlf
 *.pdf binary

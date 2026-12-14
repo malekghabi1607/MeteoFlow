@@ -1,0 +1,58 @@
+{
+  "api": "https://archive-api.open-meteo.com/v1/archive",
+  "attribution": "Weather data by Open-Meteo.com",
+  "attribution_url": "https://open-meteo.com/",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "transformation": "UTC normalization and extraction of the last two days for replay",
+  "timezone": "UTC",
+  "variables": {
+    "temperature_2m": "°C",
+    "relative_humidity_2m": "%",
+    "wind_speed_10m": "km/h"
+  },
+  "start_date": "2026-11-12",
+  "end_date": "2026-12-13",
+  "initial_end_date": "2026-12-11",
+  "replay_start_date": "2026-12-12",
+  "collected_at": "2026-12-14T13:24:53.152793+00:00",
+  "stations": [
+    {
+      "station_id": "annecy",
+      "latitude": 45.90878,
+      "longitude": 6.12565
+    },
+    {
+      "station_id": "geneve",
+      "latitude": 46.20222,
+      "longitude": 6.14569
+    },
+    {
+      "station_id": "lille",
+      "latitude": 50.63391,
+      "longitude": 3.05512
+    },
+    {
+      "station_id": "lyon",
+      "latitude": 45.74906,
+      "longitude": 4.84789
+    },
+    {
+      "station_id": "paris",
+      "latitude": 48.85341,
+      "longitude": 2.3488
+    }
+  ],
+  "initial_measurements": 3600,
+  "replay_measurements": 240,
+  "total_measurements": 3840,
+  "missing_values": {
+    "temperature_2m": 0,
+    "relative_humidity_2m": 0,
+    "wind_speed_10m": 0
+  },
+  "sha256": {
+    "archive.jsonl": "d558c3b571b3851bdd746cd601094b0ecef4a34921b0def4dc4261bc74308747",
+    "measurements.jsonl": "6b3f6584ecc0d6a416b843959bd21dcc8ab359f3b48c719248023285a2ed5adb"
+  }
+}
